@@ -55,9 +55,9 @@ jobs:
           registry: ${{ vars.GITLAB_REGISTRY }}
           registry_username: ${{ secrets.GITLAB_CONTAINERS_USERNAME }}
           registry_password: ${{ secrets.GITLAB_CONTAINERS_PASSWORD }}
-          build_args: RELEASE_TARGET=sourmash_worker
+          build_args: RELEASE_TARGET=genome_search_worker
           manifest_repo_url: ${{ vars.GITLAB_INFRA_REPO_URL }}
           manifest_branch: ${{ vars.GITLAB_INFRA_BRANCH || 'main' }}
           gitops_repo_token: ${{ secrets.GITLAB_INFRA_TOKEN }}
           overlay_path_main: sites/emgapi/overlays/prod
-          healthcheck_command: python /app/manage.py check
+          healthcheck_command: python /app/manage.py check && lexicmap version
