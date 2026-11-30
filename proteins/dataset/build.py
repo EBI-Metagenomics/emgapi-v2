@@ -11,7 +11,6 @@ import pyarrow as pa
 from django.apps import apps
 
 from proteins.dataset import lake
-from proteins.models import DatasetOwner
 
 logger = logging.getLogger(__name__)
 
@@ -148,11 +147,9 @@ def build_mgyp_database(
 
 
 def tables() -> list[str]:
-    """Every table of the MGYP database but dataset_owner, which always has its one row."""
+    """Every table of the MGYP database."""
     return [
-        model._meta.db_table
-        for model in apps.get_app_config("proteins").get_models()
-        if model is not DatasetOwner
+        model._meta.db_table for model in apps.get_app_config("proteins").get_models()
     ]
 
 

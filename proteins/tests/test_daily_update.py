@@ -14,14 +14,11 @@ from proteins.accessioning.predicted_genes import read_predicted_genes
 from proteins.dataset import lake, parquet_files
 from proteins.dataset.build import build_mgyp_database
 from proteins.dataset.export import daily_update
-from proteins.dataset.owner import OwnershipError, take
 from proteins.routers import MGYP
 from proteins.tests.conftest import (
     FIXTURES,
     SCHEMA_SQL,
-    SUBMITTED,
     Killed,
-    create_limit,
     hold_lake,
     make_analysis,
     make_study,
@@ -29,12 +26,11 @@ from proteins.tests.conftest import (
     query,
     read_published,
 )
-from workflows.flows.proteins import merge_protein_dataset as merge_flow
 from workflows.flows.proteins import update_protein_dataset as flows
 
 pytestmark = [
     pytest.mark.django_db(databases=["default", MGYP], transaction=True),
-    pytest.mark.usefixtures("mgyp_as_accession", "prefect_harness", "slurm"),
+    pytest.mark.usefixtures("mgyp_as_accession", "prefect_harness"),
 ]
 
 D0, D1, D2, D3 = (
@@ -116,9 +112,6 @@ def stage(study):
 def root(tmp_path, monkeypatch):
     lake.create(tmp_path)
     monkeypatch.setattr(flows.EMG_CONFIG.proteins, "dataset_dir", str(tmp_path))
-    monkeypatch.setattr(
-        flows.EMG_CONFIG.proteins, "dataset_concurrency_limit", create_limit()
-    )
     return tmp_path
 
 
@@ -693,33 +686,3 @@ def test_a_flag_changed_in_emgapi_is_in_the_next_snapshot_both_ways(root, stage,
             )
         ]
     assert privacy == [False, True, False]
-
-
-@pytest.mark.parametrize(
-    "slots, active, error",
-    [(None, True, "does not exist"), (1, False, "inactive"), (2, True, "with 2")],
-    ids=["missing", "inactive", "two-slots"],
-)
-def test_a_limit_that_is_not_one_active_slot_stops_the_merge_first(
-    root, monkeypatch, slots, active, error
-):
-    name = create_limit(slots, active) if slots else f"protein-dataset-{uuid4()}"
-    monkeypatch.setattr(flows.EMG_CONFIG.proteins, "dataset_concurrency_limit", name)
-    before = written(root)
-
-    with pytest.raises(OwnershipError, match=error):
-        merge_flow.merge_protein_dataset()
-    assert written(root) == before
-
-
-def test_a_merge_whose_previous_owner_may_run_touches_nothing(root, slurm):
-    sacct, as_job = slurm
-    as_job(1)
-    take("update")  # and killed: nothing releases it
-    sacct[1] = f"RUNNING|{SUBMITTED[1]}\n"
-    as_job(2)
-    before = written(root)
-
-    with pytest.raises(OwnershipError, match="owned by job 1,"):
-        merge_flow.merge_protein_dataset()
-    assert written(root) == before

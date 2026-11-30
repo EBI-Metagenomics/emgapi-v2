@@ -10,14 +10,12 @@ from django.db.models import Count, Min
 from analyses.models import Analysis
 from proteins.dataset import parquet_files
 from proteins.dataset.export import metadata_snapshot
-from proteins.dataset.owner import states_of
 from proteins.ingestion.assembly_analyses import (
     annotated_assembly_analyses,
     versions_with_rules,
 )
 from proteins.models import (
     AssemblyProteins,
-    DatasetOwner,
     DatasetUpdate,
     StagedContig,
     StagedOccurrence,
@@ -49,8 +47,6 @@ class Status(NamedTuple):
     failed: list[tuple[date, str | None]]  # dataset updates that failed since then
     staged: dict[str, int]
     oldest_staged: datetime | None
-    complete_day: date | None
-    incomplete_days: list[date]
     last_protein_id: int
     no_rule: dict[
         str, int
@@ -59,8 +55,6 @@ class Status(NamedTuple):
         str
     ]  # MGYAs of assembly proteins records in neither emgapi-v2 nor v1
     from_v1: int | None  # MGYAs whose metadata is from MGnify v1, None without its copy
-    owner: DatasetOwner
-    owner_states: list[str]  # of the owner's SLURM job
 
     def report(self) -> str:
         return "\n".join(
@@ -77,8 +71,6 @@ class Status(NamedTuple):
                     if self.oldest_staged
                     else ""
                 ),
-                f"Latest complete day of the protein dataset: {self.complete_day}",
-                f"Incomplete days of the protein dataset: {', '.join(map(str, self.incomplete_days)) or 'none'}",
                 f"Last protein id: {self.last_protein_id}, {self.last_protein_id / MAX_PROTEIN_ID:.4%} of the MGYP range",
                 "Annotated assembly analyses of pipeline versions with no gene-caller rule: "
                 + (", ".join(f"{v} {n}" for v, n in self.no_rule.items()) or "none"),
@@ -94,14 +86,6 @@ class Status(NamedTuple):
                     if self.from_v1 is None
                     else str(self.from_v1)
                 ),
-                "Owner of the protein dataset: "
-                + (
-                    f"{self.owner.flow}, execution {self.owner.execution_id}, flow run {self.owner.flow_run_id},"
-                    f" since {self.owner.acquired_at}, SLURM job {self.owner.slurm_job_id}"
-                    f" submitted at {self.owner.slurm_submit_at}, whose states are {', '.join(self.owner_states) or 'not found'}"
-                    if self.owner.slurm_job_id is not None
-                    else "none"
-                ),
             ]
         )
 
@@ -116,11 +100,6 @@ class Status(NamedTuple):
             found.append(f"the last dataset update finished at {self.last_update}")
         if self.oldest_staged and now - self.oldest_staged > STAGED_OVERDUE:
             found.append(f"rows have been staged since {self.oldest_staged}")
-        stale = [d for d in self.incomplete_days if self.last_day and d < self.last_day]
-        if stale:
-            found.append(
-                f"incomplete days of the protein dataset before the last dataset update: {', '.join(map(str, stale))}"
-            )
         if self.last_protein_id > HEADROOM_WARNING * MAX_PROTEIN_ID:
             found.append(
                 f"protein ids are at {self.last_protein_id}, above {HEADROOM_WARNING:.0%} of {MAX_PROTEIN_ID}"
@@ -140,18 +119,11 @@ class Status(NamedTuple):
                 f"no MGYA's metadata is from MGnify v1 any more, so {parquet_files.V1_ANALYSES} in the"
                 " protein dataset can be deleted"
             )
-        # A requeued job has a record for each time it ran, the current one last.
-        running = self.owner_states[-1:] == ["RUNNING"]
-        if self.owner.slurm_job_id is not None and not running:
-            found.append(
-                f"the protein dataset is owned by job {self.owner.slurm_job_id}, whose states are"
-                f" {', '.join(self.owner_states) or 'not found'}"
-            )
         return found
 
 
 def status(root: Path) -> Status:
-    """The state of the MGYP database and of the protein dataset.
+    """The state of the MGYP database, and of MGnify v1's copy in the protein dataset.
 
     :param root: The protein dataset's directory.
     """
@@ -191,22 +163,12 @@ def status(root: Path) -> Status:
     )
     known = metadata_snapshot.find_analyses(mgyas, root)
 
-    owner = DatasetOwner.objects.get()
-    owner_states = (
-        states_of(owner.slurm_job_id, owner.slurm_submit_at)
-        if owner.slurm_job_id is not None
-        else []
-    )
-
-    complete = parquet_files.complete_days(root)
     return Status(
         last.finished_at if last else None,
         last.day if last else None,
         failed,
         staged,
         min(oldest, default=None),
-        complete[-1] if complete else None,
-        sorted(parquet_files.days_with_files(root) - set(complete)),
         last_protein_id,
         no_rule,
         [mgya for mgya in mgyas if mgya not in known],
@@ -215,6 +177,4 @@ def status(root: Path) -> Status:
             if (root / parquet_files.V1_ANALYSES).exists()
             else None
         ),
-        owner,
-        owner_states,
     )
