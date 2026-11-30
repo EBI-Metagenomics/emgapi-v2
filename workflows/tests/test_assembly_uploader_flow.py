@@ -178,7 +178,7 @@ def test_prefect_assembly_upload_flow_post_assembly_sanity_check_not_passed(
 @pytest.mark.django_db(transaction=True)
 def test_prefect_assembly_upload_flow_fails_if_contigs_file_missing(
     prefect_harness,
-    mock_start_cluster_job,
+    mock_job_process,
     mgnify_assemblies_completed,
     tmp_path,
 ):
@@ -193,7 +193,7 @@ def test_prefect_assembly_upload_flow_fails_if_contigs_file_missing(
     with pytest.raises(FileNotFoundError, match="Contigs file for assembly"):
         upload_assembly(assembly_id=assembly.id, dry_run=True)
 
-    mock_start_cluster_job.assert_not_called()
+    mock_job_process.assert_not_called()
 
     assembly.refresh_from_db()
     assert not assembly.status.get(
