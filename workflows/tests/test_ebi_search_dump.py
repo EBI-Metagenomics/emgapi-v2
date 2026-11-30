@@ -26,7 +26,10 @@ from workflows.flows.data_dumps.ebi_search.utils.checkpoints import (
     EBI_SEARCH_DUMP_STATE_KEY,
     EBISearchDumpState,
 )
-from workflows.flows.data_dumps.ebi_search.utils.documents import project_entry
+from workflows.flows.data_dumps.ebi_search.utils.documents import (
+    _sample_metadata_fields,
+    project_entry,
+)
 from workflows.flows.data_dumps.ebi_search.utils.functional_annotations import (
     DOWNLOAD_RETRY,
     _functional_download_kind,
@@ -102,6 +105,7 @@ def test_ebi_search_dump_flow_initial_and_private_incremental(
     study.metadata["study_name"] = 'Soil & water <study> "one"'
     study.save()
     sample.ena_accessions.append("ERS123456")
+    sample.metadata.update({"location": "58.82 N 17.63 E", "country": "Sweden"})
     sample.save()
     analysis.assembly.ena_accessions = ["ERZ857107"]
     analysis.assembly.save()
@@ -192,6 +196,9 @@ def test_ebi_search_dump_flow_initial_and_private_incremental(
     run_entry = runs.find("entries/entry")
     assert run_entry.get("id") == f"{analysis.accession}_6.0"
     assert len(run_entry.xpath("additional_fields/field[@name='project_name']")) == 2
+    assert run_entry.xpath("additional_fields/field[@name='location_name']/text()") == [
+        "Sweden"
+    ]
     assert run_entry.xpath(
         "additional_fields/hierarchical_field[@name='organism']/*/text()"
     ) == ["Bacteria", "Bacillota", "Bacilli"]
@@ -307,6 +314,27 @@ def test_ebi_search_dump_reports_and_skips_record_failures(
         f"Skipping EBI Search analysis {failed_analysis.accession}_6.0" in caplog.text
     )
     assert artifact_key in caplog.text
+
+
+@pytest.mark.parametrize(
+    "metadata, expected",
+    [
+        ({"location": "58.82 N 17.63 E", "country": "Sweden"}, "Sweden"),
+        ({"country": "Sweden: Baltic Sea"}, "Sweden: Baltic Sea"),
+        ({"location": "58.82 N 17.63 E"}, None),
+        ({"location": "58.82 N 17.63 E", "country": ""}, None),
+        ({"location": "58.82 N 17.63 E", "country": None}, None),
+        ({}, None),
+    ],
+)
+def test_location_name_uses_country(metadata: dict, expected: str | None):
+    analysis = SimpleNamespace(
+        sample=SimpleNamespace(metadata_preferring_inferred=metadata)
+    )
+
+    fields = dict(_sample_metadata_fields(analysis))
+
+    assert fields.get("location_name") == expected
 
 
 def test_project_entry_has_distinct_analysis_types_and_pipeline_versions():
