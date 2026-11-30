@@ -52,7 +52,7 @@ The source is the pipeline that called the genes. Today it is always `assembly_a
 
 1. As `proteindb_owner`: `psql "<owner URI>" -v ON_ERROR_STOP=1 --single-transaction -f proteins/sql/mgyp_schema.sql`.
 2. As a role that can alter the roles: `mgyp_roles.sql`, in the same way. Until it is applied, add `?options=-c%20search_path%3Dproteindb` to the database URL.
-3. In production, once the migration has written the protein dataset's first day, as `proteindb_owner`: `python manage.py build_mgyp_database --dsn "host=H dbname=D user=proteindb_owner options='-c search_path=proteindb'"`. The DSN names the schema, since `proteindb_owner` has no `search_path` of its own. It fills the MGYP database from the protein dataset, and refuses a schema that is not empty, so an interrupted build starts again from step 1, after `DROP SCHEMA proteindb CASCADE`.
+3. In production, once the migration has written the protein dataset's first publication, as `proteindb_owner`: `python manage.py build_mgyp_database --dsn "host=H dbname=D user=proteindb_owner options='-c search_path=proteindb'"`. The DSN names the schema, since `proteindb_owner` has no `search_path` of its own. It fills the MGYP database from the protein dataset, and refuses a schema that is not empty, so an interrupted build starts again from step 1, after `DROP SCHEMA proteindb CASCADE`.
 4. Create the concurrency limit on the Prefect server of the environment: `prefect gcl create protein-dataset --limit 1`. Without it, the dataset update and the merge fail at start.
 5. Set the settings above in the `env` of the base job template of the `slurm` work pool, and register the deployments.
 

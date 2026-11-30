@@ -1,13 +1,15 @@
 import hashlib
 from datetime import date
+from uuid import uuid4
 
 import pyarrow as pa
 import pytest
 from django.core.management import call_command
 from psycopg.conninfo import make_conninfo
 
-from proteins.dataset import parquet_files
+from proteins.dataset import lake, parquet_files
 from proteins.dataset.build import LOST_MGYP_MARGIN, BuildError, build_mgyp_database
+from proteins.dataset.export import daily_update
 from proteins.routers import MGYP
 from proteins.tests.conftest import owner_dsn, query
 
@@ -51,102 +53,100 @@ GENE_CALLERS = [
 ]
 
 
-def write_day(root, day, proteins, kind, records=RECORDS):
-    for prefix in {parquet_files.prefix(hash) for hash in proteins}:
-        rows = [
-            (id, hash)
-            for hash, id in proteins.items()
-            if parquet_files.prefix(hash) == prefix
-        ]
-        parquet_files.write(
-            root / "protein" / f"prefix={prefix}" / f"{kind}-{day}.parquet",
-            "protein",
-            pa.table(
-                {
-                    "id": [id for id, _ in rows],
-                    "hash": [hash for _, hash in rows],
-                    "sequence": ["M"] * len(rows),
-                }
-            ),
-        )
+def publish(root, day, proteins, records=RECORDS):
+    """Publishes a day's rows in one commit, as the dataset update does."""
     contig_id, occurrence_id = (7, 12) if day == M else (8, 13)
-    parquet_files.write(
-        root / "contig" / f"day={day}" / "part-000.parquet",
-        "contig",
-        pa.table(
+    rows = {
+        "protein": [
+            {"id": id, "hash": hash, "sequence": "M"} for hash, id in proteins.items()
+        ],
+        "contig": [
             {
-                "id": [contig_id],
-                "assembly_id": [1],
-                "name": ["ERZ1_1"],
-                "original_name": [None],
-                "length": [100],
-                "hash": [hash_of(0, 0)],
-                "kmer_coverage": [None],
+                "id": contig_id,
+                "assembly_id": 1,
+                "name": "ERZ1_1",
+                "original_name": None,
+                "length": 100,
+                "hash": hash_of(0, 0),
+                "kmer_coverage": None,
             }
-        ),
-    )
-    parquet_files.write(
-        root / "occurrence" / f"day={day}" / "part-000.parquet",
-        "occurrence",
-        pa.table(
+        ],
+        "occurrence": [
             {
-                "id": [occurrence_id],
-                "protein_id": [3],
-                "contig_id": [contig_id],
-                "assembly_id": [1],
-                "start_position": [1],
-                "end_position": [99],
-                "strand": [1],
+                "id": occurrence_id,
+                "protein_id": 3,
+                "contig_id": contig_id,
+                "assembly_id": 1,
+                "start_position": 1,
+                "end_position": 99,
+                "strand": 1,
             }
-        ),
-    )
-    parquet_files.write(
-        root / "occurrence_analysis" / f"day={day}" / "part-000.parquet",
-        "occurrence_analysis",
-        pa.table(
+        ],
+        "occurrence_analysis": [
             {
-                "occurrence_id": [occurrence_id],
-                "assembly_proteins_id": [1],
-                "gene_caller_id": [1],
-                "truncation": ["00"],
+                "occurrence_id": occurrence_id,
+                "assembly_proteins_id": 1,
+                "gene_caller_id": 1,
+                "truncation": "00",
             }
-        ),
+        ],
+        "metadata/assembly_proteins": [
+            {
+                **record,
+                "source": "assembly_analysis",
+                "study_accession": "MGYS1",
+                "biome_lineage": None,
+                "is_private": False,
+                "is_suppressed": False,
+            }
+            for record in records
+        ],
+        "metadata/assembly_proteins_registry": [
+            {
+                **record,
+                "id": record["assembly_proteins_id"],
+                "source": "assembly_analysis",
+            }
+            for record in records
+        ],
+        "metadata/assemblies": ASSEMBLIES,
+        "metadata/gene_callers": GENE_CALLERS,
+    }
+    new = {
+        table: pa.Table.from_pylist(values, parquet_files.SCHEMAS[table])
+        for table, values in rows.items()
+    }
+    new["protein"] = new["protein"].append_column(
+        "prefix", pa.array([hash[0] >> 2 for hash in proteins], pa.int8())
     )
-    snapshot = [
-        {
-            **record,
-            "source": "assembly_analysis",
-            "study_accession": "MGYS1",
-            "biome_lineage": None,
-            "is_private": False,
-            "is_suppressed": False,
-        }
-        for record in records
-    ]
-    registry = [
-        {**record, "id": record["assembly_proteins_id"], "source": "assembly_analysis"}
-        for record in records
-    ]
-    for table, rows in [
-        ("metadata/assembly_proteins", snapshot),
-        ("metadata/assembly_proteins_registry", registry),
-        ("metadata/assemblies", ASSEMBLIES),
-        ("metadata/gene_callers", GENE_CALLERS),
-    ]:
-        parquet_files.write(
-            root
-            / "metadata"
-            / f"day={day}"
-            / f"{table.removeprefix('metadata/')}.parquet",
-            table,
-            pa.Table.from_pylist(rows, parquet_files.SCHEMAS[table]),
+    with lake.connect(root) as con:
+        for table, values in new.items():
+            con.register(table.replace("/", "_"), values)
+        con.execute("BEGIN")
+        for table in new:
+            if table.startswith("metadata/"):
+                con.execute(f"DELETE FROM {lake.table_name(table)}")
+            con.execute(
+                f"INSERT INTO {lake.table_name(table)} BY NAME SELECT * FROM {table.replace('/', '_')}"
+            )
+        lake.insert_publication(
+            con, uuid4(), day, [r["assembly_proteins_id"] for r in records], {}
         )
+        con.execute("COMMIT")
 
 
 @pytest.fixture
 def migrated(tmp_path):
-    write_day(tmp_path, M, MIGRATED, "base")
+    lake.create(tmp_path)
+    publish(tmp_path, M, MIGRATED)
     return tmp_path
+
+
+def published(root):
+    with lake.connect(root, read_only=True) as con:
+        return con.execute(
+            "SELECT uuid, day, 'done' FROM lake.publication ORDER BY day"
+        ).fetchall()
 
 
 def partitions():
@@ -211,7 +211,9 @@ def test_builds_the_mgyp_database_from_the_migrated_day(migrated):
         "INSERT INTO proteindb.gene_caller (name, version) VALUES ('Prodigal', '2.6.3') RETURNING id"
     ) == [(3,)]
     assert next_ids() == (42, 8, 13)
-    assert query("SELECT day, status FROM proteindb.dataset_update") == [(M, "done")]
+    assert query("SELECT uuid, day, status FROM proteindb.dataset_update") == published(
+        migrated
+    )
 
 
 def test_refuses_a_schema_that_is_not_empty(migrated):
@@ -229,30 +231,31 @@ def test_refuses_a_dsn_without_the_schema_on_its_search_path(migrated):
     assert loaded() == {}
 
 
-def test_a_duplicate_in_a_registry_stops_the_build_before_the_partitions(migrated):
-    write_day(
-        migrated,
+def test_a_duplicate_in_a_registry_stops_the_build_before_the_partitions(tmp_path):
+    lake.create(tmp_path)
+    publish(
+        tmp_path,
         M,
         MIGRATED,
-        "base",
         [RECORDS[0], {**RECORDS[1], "analysis_accession": "MGYA1"}],
     )
     before = partitions()
     with pytest.raises(Exception, match="duplicate key"):
-        build_mgyp_database(owner_dsn(), migrated)
+        build_mgyp_database(owner_dsn(), tmp_path)
     assert partitions() == before
     assert loaded() == {}
     assert query("SELECT count(*) FROM proteindb.assembly_proteins") == [(0,)]
 
 
-def test_refuses_a_protein_dataset_with_no_complete_day(tmp_path):
-    with pytest.raises(BuildError, match="no complete day"):
+def test_refuses_a_protein_dataset_with_no_publication(tmp_path):
+    lake.create(tmp_path)
+    with pytest.raises(BuildError, match="no publication"):
         build_mgyp_database(owner_dsn(), tmp_path)
     assert loaded() == {}
 
 
-def test_a_build_after_the_migration_refuses_days_after_it(migrated):
-    write_day(migrated, D, {hash_of(0x80, 1): 50}, "day")
+def test_a_build_after_the_migration_refuses_publications_after_it(migrated):
+    publish(migrated, D, {hash_of(0x80, 1): 50})
     with pytest.raises(BuildError, match="needs --rebuild"):
         build_mgyp_database(owner_dsn(), migrated)
     assert loaded() == {}
@@ -261,7 +264,7 @@ def test_a_build_after_the_migration_refuses_days_after_it(migrated):
 def test_a_rebuild_refuses_a_protein_id_start_at_or_below_the_highest_protein_id(
     migrated,
 ):
-    write_day(migrated, D, {hash_of(0x80, 1): 50}, "day")
+    publish(migrated, D, {hash_of(0x80, 1): 50})
     with pytest.raises(
         BuildError, match="not above the protein dataset's highest protein id, 50"
     ):
@@ -270,7 +273,7 @@ def test_a_rebuild_refuses_a_protein_id_start_at_or_below_the_highest_protein_id
 
 
 def test_a_rebuild_starts_protein_ids_at_the_value_given(migrated):
-    write_day(migrated, D, {hash_of(0x80, 1): 50}, "day")
+    publish(migrated, D, {hash_of(0x80, 1): 50})
     build_mgyp_database(owner_dsn(), migrated, rebuild=True, protein_id_start=51)
     assert next_ids() == (51, 9, 14)
 
@@ -279,7 +282,7 @@ def test_a_rebuild_starts_protein_ids_at_the_value_given(migrated):
 def test_a_rebuild_builds_the_latest_day_and_skips_the_margin_of_protein_ids(
     migrated,
 ):
-    write_day(migrated, D, {hash_of(0x80, 1): 50}, "day")
+    publish(migrated, D, {hash_of(0x80, 1): 50})
     assert build_mgyp_database(owner_dsn(), migrated, rebuild=True) == D
 
     assert loaded() == {
@@ -287,10 +290,12 @@ def test_a_rebuild_builds_the_latest_day_and_skips_the_margin_of_protein_ids(
         for hash, id in {**MIGRATED, hash_of(0x80, 1): 50}.items()
     }
     assert next_ids() == (50 + LOST_MGYP_MARGIN, 9, 14)
-    assert query("SELECT day, status FROM proteindb.dataset_update ORDER BY day") == [
-        (M, "done"),
-        (D, "done"),
-    ]
+    assert query(
+        "SELECT uuid, day, status FROM proteindb.dataset_update ORDER BY day"
+    ) == published(migrated)
+    # The next dataset update's first step finds the MGYP database level with the protein dataset.
+    with lake.connect(migrated, read_only=True) as con:
+        daily_update.resolve(con)
 
 
 def test_command_builds_from_the_configured_protein_dataset(

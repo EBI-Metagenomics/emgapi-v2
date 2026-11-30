@@ -1,19 +1,16 @@
 """Building the MGYP database from the protein dataset: once after the migration, and to recover a lost MGYP database."""
 
 import logging
-from collections import defaultdict
 from datetime import date
 from pathlib import Path
 from time import monotonic
 
-import duckdb
 import numpy as np
 import psycopg
 import pyarrow as pa
-import pyarrow.parquet as pq
 from django.apps import apps
 
-from proteins.dataset import parquet_files
+from proteins.dataset import lake
 from proteins.models import DatasetOwner
 
 logger = logging.getLogger(__name__)
@@ -41,7 +38,7 @@ SEQUENCES = {
     "contig": "contig_id_seq",
     "occurrence": "occurrence_id_seq",
 }
-# MGYPs that a lost MGYP database gave are in no file, but could have been seen. By default a rebuild
+# MGYPs that a lost MGYP database gave are in no publication, but could have been seen. By default a rebuild
 # skips this many ids past the protein dataset's highest: about 6 days at the heaviest projected rate.
 LOST_MGYP_MARGIN = 10**8
 # PostgreSQL's binary COPY format, big-endian: a row is its field count, then each field's length and value.
@@ -67,88 +64,87 @@ def build_mgyp_database(
 ) -> date:
     """Fills the MGYP database, the Postgres schema that accessioning looks hashes up in, from the protein dataset.
 
-    The protein dataset, the parquet files, holds every protein, contig and occurrence; the MGYP database
+    The protein dataset, the lake, holds every protein, contig and occurrence; the MGYP database
     holds only what accessioning needs: the hash -> MGYP map, the registries and the staged rows. The
     migration writes the protein dataset only, so this runs once after it, and again only to recover a lost
     MGYP database (`rebuild`). It is not part of the daily runs.
 
-    It loads the latest complete day into a schema just created by mgyp_schema.sql. Without `rebuild`, the
-    protein dataset must hold the migration's day only. Returns the day built from.
+    It loads the latest publication into a schema just created by mgyp_schema.sql, and holds the lake
+    throughout, so that no update writes it meanwhile. Without `rebuild`, the protein dataset must hold
+    the migration's publication only. Returns the day of the publication built from.
 
     :param dsn: libpq connection string of the MGYP database, as proteindb_owner.
     :param root: The protein dataset's directory.
     :param rebuild: To recover a lost MGYP database.
     :param protein_id_start: The first protein id to allocate. By default, the protein dataset's
         highest + 1, or for a rebuild + LOST_MGYP_MARGIN.
+    :raises lake.LakeLocked: If an update has the lake open.
     """
-    days = parquet_files.complete_days(root)
-    if not days:
-        raise BuildError("The protein dataset has no complete day")
-    if not rebuild and len(days) > 1:
-        raise BuildError(
-            f"The protein dataset has {len(days)} complete days, so this is a rebuild, which needs --rebuild"
-        )
-    day = days[-1]
-    files = {table: parquet_files.files(root, table, day) for table in SEQUENCES}
-    top = {table: max_id(files[table]) for table in SEQUENCES}
-    if protein_id_start is None:
-        protein_id_start = top["protein"] + (LOST_MGYP_MARGIN if rebuild else 1)
-    elif protein_id_start <= top["protein"]:
-        raise BuildError(
-            f"--protein-id-start {protein_id_start} is not above the protein dataset's highest protein id, {top['protein']}"
-        )
-    logger.info(f"protein ids start at {protein_id_start}")
+    with lake.connect(root, read_only=True) as con:
+        publications = con.execute(
+            "SELECT uuid, day FROM lake.publication ORDER BY day"
+        ).fetchall()
+        if not publications:
+            raise BuildError("The protein dataset has no publication")
+        if not rebuild and len(publications) > 1:
+            raise BuildError(
+                f"The protein dataset has {len(publications)} publications, so this is a rebuild, which needs --rebuild"
+            )
+        day = publications[-1][1]
+        at = f"AT (VERSION => {lake.latest_done(con, {uuid for uuid, _ in publications})})"
+        top = {
+            table: con.execute(
+                f"SELECT coalesce(max(id), 0) FROM {lake.table_name(table)} {at}"
+            ).fetchone()[0]
+            for table in SEQUENCES
+        }
+        if protein_id_start is None:
+            protein_id_start = top["protein"] + (LOST_MGYP_MARGIN if rebuild else 1)
+        elif protein_id_start <= top["protein"]:
+            raise BuildError(
+                f"--protein-id-start {protein_id_start} is not above the protein dataset's highest protein id, {top['protein']}"
+            )
+        logger.info(f"protein ids start at {protein_id_start}")
 
-    with psycopg.connect(dsn, autocommit=True) as conn:
-        check_empty(conn)
-        # Before the hours of the partitions, so that their unique constraints fail early.
-        with conn.transaction():
-            for name, (table, columns) in REGISTRIES.items():
-                (path,) = parquet_files.files(root, table, day)
-                rows = pq.read_table(path).select(list(columns.values()))
-                with conn.cursor().copy(
-                    f"COPY {name} ({', '.join(columns)}) FROM STDIN"
-                ) as copy:
-                    for row in zip(*rows.to_pydict().values()):
-                        copy.write_row(row)
-        by_prefix = defaultdict(list)
-        for path in files["protein"]:
-            by_prefix[int(path.parent.name.removeprefix("prefix="), 16)].append(path)
-        for p in range(64):
-            build_partition(conn, p, by_prefix[p])
-        for name in REGISTRIES:
-            (start,) = conn.execute(
-                f"SELECT coalesce(max(id), 0) + 1 FROM {name}"
-            ).fetchone()
-            conn.execute(f"ALTER TABLE {name} ALTER COLUMN id RESTART WITH {start}")
-        for table, sequence in SEQUENCES.items():
-            start = protein_id_start if table == "protein" else top[table] + 1
-            conn.execute("SELECT setval(%s, %s, false)", [sequence, start])
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            check_empty(conn)
+            # Before the hours of the partitions, so that their unique constraints fail early.
+            with conn.transaction():
+                for name, (table, columns) in REGISTRIES.items():
+                    rows = con.execute(
+                        f"SELECT {', '.join(columns.values())} FROM {lake.table_name(table)} {at}"
+                    ).fetchall()
+                    with conn.cursor().copy(
+                        f"COPY {name} ({', '.join(columns)}) FROM STDIN"
+                    ) as copy:
+                        for row in rows:
+                            copy.write_row(row)
+            for p in range(64):
+                build_partition(
+                    conn,
+                    p,
+                    con.sql(
+                        f"SELECT hash, id FROM lake.protein {at} WHERE prefix = {p}"
+                    ).to_arrow_reader(),
+                )
+            for name in REGISTRIES:
+                (start,) = conn.execute(
+                    f"SELECT coalesce(max(id), 0) + 1 FROM {name}"
+                ).fetchone()
+                conn.execute(f"ALTER TABLE {name} ALTER COLUMN id RESTART WITH {start}")
+            for table, sequence in SEQUENCES.items():
+                start = protein_id_start if table == "protein" else top[table] + 1
+                conn.execute("SELECT setval(%s, %s, false)", [sequence, start])
 
-        logger.info("vacuuming protein")
-        conn.execute("VACUUM (ANALYZE) protein")
-        # The dataset update refuses to run while a complete day is not done.
-        conn.cursor().executemany(
-            "INSERT INTO dataset_update (day, status, finished_at, message)"
-            " VALUES (%s, 'done', now(), 'built from the protein dataset')",
-            [[d] for d in days],
-        )
+            logger.info("vacuuming protein")
+            conn.execute("VACUUM (ANALYZE) protein")
+            # The dataset update stops on a publication that dataset_update lacks.
+            conn.cursor().executemany(
+                "INSERT INTO dataset_update (uuid, day, status, finished_at, message)"
+                " VALUES (%s, %s, 'done', now(), 'built from the protein dataset')",
+                publications,
+            )
     return day
-
-
-def max_id(files: list[Path]) -> int:
-    """The highest id in the files, or 0 if there are none.
-
-    :param files: Parquet files with an id column.
-    """
-    if not files:
-        return 0
-    with duckdb.connect() as con:
-        (top,) = con.execute(
-            "SELECT coalesce(max(id), 0) FROM read_parquet($files)",
-            {"files": [str(f) for f in files]},
-        ).fetchone()
-    return top
 
 
 def tables() -> list[str]:
@@ -193,7 +189,8 @@ def copy_rows(batch: pa.RecordBatch) -> bytes:
 
     :param batch: Rows with a 32-byte hash and an id, neither NULL.
     """
-    hashes = batch.column("hash")
+    # The lake gives hashes as variable-length binary, which numpy cannot lay out.
+    hashes = batch.column("hash").cast(pa.binary(32))
     rows = np.empty(len(batch), COPY_ROW)
     rows["fields"], rows["hash_length"], rows["id_length"] = 2, 32, 8
     rows["hash"] = np.frombuffer(
@@ -203,12 +200,14 @@ def copy_rows(batch: pa.RecordBatch) -> bytes:
     return rows.tobytes()
 
 
-def build_partition(conn: psycopg.Connection, p: int, files: list[Path]) -> None:
+def build_partition(
+    conn: psycopg.Connection, p: int, batches: pa.RecordBatchReader
+) -> None:
     """Replaces an empty partition with one loaded before its index is built, which is faster.
 
     :param conn: A connection to the MGYP database, as proteindb_owner.
     :param p: The partition, 0 to 63.
-    :param files: The prefix's protein files.
+    :param batches: The prefix's (hash, id) rows.
     """
     started = monotonic()
     name = f"protein_{p:02x}"
@@ -235,10 +234,9 @@ def build_partition(conn: psycopg.Connection, p: int, files: list[Path]) -> None
         f"COPY {name} (hash, id) FROM STDIN (FORMAT BINARY)"
     ) as copy:
         copy.write(COPY_HEADER)
-        for path in files:
-            for batch in pq.ParquetFile(path).iter_batches(columns=["hash", "id"]):
-                copy.write(copy_rows(batch))
-                rows += len(batch)
+        for batch in batches:
+            copy.write(copy_rows(batch))
+            rows += len(batch)
         copy.write(COPY_TRAILER)
     conn.execute(f"ALTER TABLE {name} ADD PRIMARY KEY (hash) INCLUDE (id)")
     conn.execute(

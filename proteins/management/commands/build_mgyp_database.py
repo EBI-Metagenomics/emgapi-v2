@@ -3,12 +3,14 @@ from pathlib import Path
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
+from proteins.dataset import lake
 from proteins.dataset.build import BuildError, build_mgyp_database
+from proteins.dataset.parquet_files import DatasetError
 
 
 class Command(BaseCommand):
     help = (
-        "Build the MGYP database from the latest complete day of the protein dataset,"
+        "Build the MGYP database from the latest publication of the protein dataset,"
         " into a schema just created by mgyp_schema.sql. Run as proteindb_owner."
     )
 
@@ -36,7 +38,7 @@ class Command(BaseCommand):
         root = Path(settings.EMG_CONFIG.proteins.dataset_dir)
         try:
             day = build_mgyp_database(dsn, root, rebuild, protein_id_start)
-        except BuildError as e:
+        except (BuildError, DatasetError, lake.LakeLocked) as e:
             raise CommandError(e)
         self.stdout.write(
             self.style.SUCCESS(

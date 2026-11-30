@@ -574,9 +574,6 @@ def test_an_analysis_committed_while_an_update_reads_waits_for_the_next(
     [("ERZ102", "V6"), ("ERZ29562087", "V6")],
     ids=["known-proteins", "new-protein"],
 )
-@pytest.mark.skip(
-    reason="build_mgyp_database reads the day files, not the lake, for now"
-)
 def test_a_rebuild_after_an_analysis_committed_while_an_update_read_stages_it_once(
     root, stage, late
 ):
@@ -641,9 +638,6 @@ def test_a_record_whose_mgya_is_not_in_emgapi_is_withheld_and_the_rest_loaded(
     }
 
 
-@pytest.mark.skip(
-    reason="build_mgyp_database reads the day files, not the lake, for now"
-)
 def test_a_rebuild_restores_a_withheld_record_and_never_gives_its_id_to_another(
     root, stage
 ):
