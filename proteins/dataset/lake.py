@@ -5,8 +5,10 @@ to write, or any number to read. Like parquet_files, this module does not import
 the release pipeline and the migration can read the lake the same way.
 """
 
+import os
 from datetime import date
 from pathlib import Path
+from typing import NamedTuple
 from uuid import UUID
 
 import duckdb
@@ -14,6 +16,8 @@ import duckdb
 from proteins.dataset.parquet_files import SCHEMAS, SORT_ORDER, DatasetError
 
 CATALOGUE = "catalog.ducklake"
+BACKUPS = "backups"
+KEPT_BACKUPS = 7
 # MGnify v1's copy stays a file beside the lake: the metadata snapshot reads it, and no publication holds it.
 TABLES = [table for table in SCHEMAS if table != "v1/analyses"]
 CHECKSUM = "STRUCT(rows BIGINT, hi HUGEINT, lo HUGEINT)"
@@ -21,6 +25,21 @@ CHECKSUM = "STRUCT(rows BIGINT, hi HUGEINT, lo HUGEINT)"
 
 class LakeLocked(Exception):
     """Another process has the lake's catalogue open."""
+
+
+class Publication(NamedTuple):
+    """A row of lake.publication, with the snapshot that added it."""
+
+    snapshot: int
+    uuid: UUID
+    day: date
+    assembly_proteins_ids: list[int]
+    checksums: dict[str, dict]
+
+    @property
+    def rows(self) -> dict[str, int]:
+        """The number of rows that the publication added to each table."""
+        return {table: c["rows"] for table, c in self.checksums.items()}
 
 
 def table_name(table: str) -> str:
@@ -33,6 +52,23 @@ def table_name(table: str) -> str:
 
 def _quote(value) -> str:
     return "'" + str(value).replace("'", "''") + "'"
+
+
+def _schema_and_name(table: str) -> tuple[str, str]:
+    """A table's schema and name in the lake, quoted, such as ('metadata', 'gene_callers').
+
+    DuckLake's functions take them apart: its change feed macro finds only the tables of main.
+    """
+    schema, _, name = table.rpartition("/")
+    return _quote(schema or "main"), _quote(name)
+
+
+def _fsync(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def _attach(
@@ -77,6 +113,7 @@ def create(root: Path) -> None:
     if (root / CATALOGUE).exists():
         raise DatasetError(f"{root} already has a lake")
     root.mkdir(parents=True, exist_ok=True)
+    (root / BACKUPS).mkdir(exist_ok=True)
     with _attach(root, read_only=False) as con:
         for option, value in (
             ("parquet_compression", "zstd"),
@@ -147,6 +184,21 @@ def insert_publication(
     )
 
 
+def publications(con: duckdb.DuckDBPyConnection) -> list[Publication]:
+    """Every publication in the lake, oldest first.
+
+    :param con: A connection from connect().
+    """
+    (end,) = con.execute("SELECT id FROM lake.current_snapshot()").fetchone()
+    return [
+        Publication(*row)
+        for row in con.execute(
+            "SELECT snapshot_id, uuid, day, assembly_proteins_ids, checksums"
+            f" FROM lake.table_changes('publication', 0, {end}) ORDER BY snapshot_id"
+        ).fetchall()
+    ]
+
+
 def latest_done(con: duckdb.DuckDBPyConnection, done: set[UUID]) -> int:
     """The snapshot of the newest publication that dataset_update records as done, which readers read.
 
@@ -155,14 +207,110 @@ def latest_done(con: duckdb.DuckDBPyConnection, done: set[UUID]) -> int:
     :param con: A connection from connect().
     :param done: The UUIDs of the done rows of dataset_update.
     """
-    (end,) = con.execute("SELECT id FROM lake.current_snapshot()").fetchone()
-    for snapshot, uuid in con.execute(
-        f"SELECT snapshot_id, uuid FROM lake.table_changes('publication', 0, {end})"
-        " ORDER BY snapshot_id DESC"
-    ).fetchall():
-        if uuid in done:
-            return snapshot
+    for publication in reversed(publications(con)):
+        if publication.uuid in done:
+            return publication.snapshot
     raise DatasetError("The protein dataset has no done publication")
+
+
+def read_back(con: duckdb.DuckDBPyConnection, publication: Publication) -> None:
+    """Checks that the rows a publication added can be read, and are the rows that were prepared.
+
+    Each table's rows inserted at the publication's snapshot, read through DuckLake's change feed, must
+    have the row count and checksum that its record holds, computed on the rows before they were inserted.
+    So a missing or damaged file, and rows or columns that differ, stop the update before it is done.
+
+    :param con: A connection from connect().
+    :param publication: The publication.
+    :raises DatasetError: If a file cannot be read, or a table's rows differ from the record.
+    """
+    at = publication.snapshot
+    differ = []
+    try:
+        for table in TABLES:
+            schema, name = _schema_and_name(table)
+            inserted = (
+                f"ducklake_table_insertions('lake', {schema}, {name}, {at}, {at})"
+            )
+            if checksum(con, table, inserted) != publication.checksums.get(table):
+                differ.append(table)
+    except duckdb.Error as error:
+        raise DatasetError(
+            f"The publication {publication.uuid} of {publication.day} could not be read back: {error}"
+        ) from error
+    if differ:
+        raise DatasetError(
+            f"The publication {publication.uuid} of {publication.day} does not match its record in {', '.join(differ)}"
+        )
+
+
+def sync_files(
+    con: duckdb.DuckDBPyConnection, root: Path, publication: Publication
+) -> None:
+    """Syncs the files that a publication added, and their directories, since DuckLake does not sync them.
+
+    :param con: A connection from connect().
+    :param root: The protein dataset's directory.
+    :param publication: The publication.
+    """
+    ((before,),) = con.execute(
+        f"SELECT max(snapshot_id) FROM lake.snapshots() WHERE snapshot_id < {publication.snapshot}"
+    ).fetchall()
+    files = set()
+    for table in TABLES:
+        schema, name = _schema_and_name(table)
+        listed = f"SELECT data_file FROM ducklake_list_files('lake', {name}, schema => {schema}"
+        files.update(
+            Path(path)
+            for (path,) in con.execute(
+                f"{listed}, snapshot_version => {publication.snapshot})"
+                f" EXCEPT {listed}, snapshot_version => {before})"
+            ).fetchall()
+        )
+    directories = {
+        parent
+        for file in files
+        for parent in file.parents
+        if parent.is_relative_to(root)
+    }
+    for path in sorted(files) + sorted(directories):
+        _fsync(path)
+
+
+def back_up(
+    con: duckdb.DuckDBPyConnection, root: Path, publication: Publication
+) -> None:
+    """Copies the catalogue to a new file in backups/, while the caller holds it, as DuckLake documents.
+
+    The copy is checkpointed, so that it stands alone with no WAL, then synced, renamed after the
+    publication, and its directory synced, so that the backup is on disk before the publication is done.
+    The temporary files of a backup that was killed before its rename are removed first.
+
+    :param con: A connection from connect(), not read-only.
+    :param root: The protein dataset's directory.
+    :param publication: The latest publication.
+    """
+    backups = root / BACKUPS
+    for left in backups.glob(".*"):
+        left.unlink()
+    name = f"{publication.day}-{publication.uuid}.ducklake"
+    tmp = backups / f".{name}.tmp"
+    con.execute(f"ATTACH {_quote(tmp)} AS backup")
+    con.execute("COPY FROM DATABASE __ducklake_metadata_lake TO backup")
+    con.execute("CHECKPOINT backup")
+    con.execute("DETACH backup")
+    _fsync(tmp)
+    os.replace(tmp, backups / name)
+    _fsync(backups)
+
+
+def drop_old_backups(root: Path) -> None:
+    """Deletes the backups beyond the latest KEPT_BACKUPS, once the latest backup's publication is done.
+
+    :param root: The protein dataset's directory.
+    """
+    for old in sorted((root / BACKUPS).glob("*.ducklake"))[:-KEPT_BACKUPS]:
+        old.unlink()
 
 
 def checksum(con: duckdb.DuckDBPyConnection, table: str, source: str) -> dict:

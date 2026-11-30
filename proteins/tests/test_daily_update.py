@@ -1,3 +1,4 @@
+import shutil
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from functools import cache
@@ -14,6 +15,7 @@ from proteins.accessioning.predicted_genes import read_predicted_genes
 from proteins.dataset import lake, parquet_files
 from proteins.dataset.build import build_mgyp_database
 from proteins.dataset.export import daily_update
+from proteins.dataset.parquet_files import DatasetError
 from proteins.routers import MGYP
 from proteins.tests.conftest import (
     FIXTURES,
@@ -422,7 +424,14 @@ def test_a_second_update_on_the_same_date_writes_nothing(root, stage):
     assert statuses() == [(D1, "done")]
 
 
-STEPS = ["read_staged_rows", "publish", "finish_update"]
+# Each step, by the module whose function it is.
+STEPS = {
+    "read_staged_rows": daily_update,
+    "publish": daily_update,
+    "read_back": lake,
+    "back_up": lake,
+    "finish_update": daily_update,
+}
 
 
 @pytest.mark.parametrize(
@@ -436,16 +445,19 @@ def test_a_crash_at_each_step_ends_as_an_uninterrupted_update(
     stage("ERZ101")
     stage("ERZ29562087")
     expected = staged()
-    original = getattr(daily_update, step)
+    original = getattr(STEPS[step], step)
 
     def crashing(*args, **kwargs):
         if when == "after":
             original(*args, **kwargs)
         raise error
 
-    with patch.object(daily_update, step, crashing), pytest.raises(type(error)):
+    with patch.object(STEPS[step], step, crashing), pytest.raises(type(error)):
         run(D1)
-    published = step == "finish_update" or (step, when) == ("publish", "after")
+    published = step in ("read_back", "back_up", "finish_update") or (
+        step,
+        when,
+    ) == ("publish", "after")
     if (step, when) == ("finish_update", "after"):
         assert statuses() == [(D1, "done")]
     elif isinstance(error, Killed):
@@ -470,6 +482,54 @@ def test_a_crash_at_each_step_ends_as_an_uninterrupted_update(
     after = written(root)
     run(D1)
     assert written(root) == after
+
+
+def test_a_publication_whose_files_were_deleted_stops_updates_until_the_catalogue_is_restored(
+    root, stage
+):
+    stage("ERZ101")
+    day1 = staged()
+    run(D1)
+    stage("ERZ29562087")
+    day2 = staged()
+    _, before = written(root)
+    # The commit reports an error although it took effect, and DuckLake deletes the files it wrote
+    # (duckdb/ducklake#1685).
+    with (
+        patch.object(daily_update, "finalise", side_effect=RuntimeError("commit")),
+        pytest.raises(RuntimeError),
+    ):
+        run(D2)
+    for path in written(root)[1].keys() - before.keys():
+        (root / path).unlink()
+
+    with pytest.raises(DatasetError, match="could not be read back"):
+        run(D2)
+    assert staged() == day2
+
+    # Restored from its latest backup, which lacks that publication, as DuckLake documents.
+    (root / lake.CATALOGUE).unlink()
+    (root / f"{lake.CATALOGUE}.wal").unlink(missing_ok=True)
+    (backup,) = (root / lake.BACKUPS).iterdir()
+    shutil.copy(backup, root / lake.CATALOGUE)
+    run(D2)
+    assert in_dataset(root) == joined(day1, day2)
+    assert staged() == NOTHING_STAGED
+    assert statuses() == [(D1, "done"), (D2, "failed"), (D2, "done")]
+
+
+def test_each_update_backs_up_the_catalogue_and_keeps_the_latest_backups(
+    root, monkeypatch
+):
+    monkeypatch.setattr(lake, "KEPT_BACKUPS", 2)
+    for day in (D1, D2, D3):
+        run(day)
+    assert sorted(path.name for path in (root / lake.BACKUPS).iterdir()) == [
+        f"{day}-{uuid}.ducklake"
+        for day, uuid in query(
+            "SELECT day, uuid FROM proteindb.dataset_update ORDER BY day"
+        )[1:]
+    ]
 
 
 def test_a_done_update_missing_from_the_lake_stops_every_update_and_names_its_day(

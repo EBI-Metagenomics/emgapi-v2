@@ -68,9 +68,10 @@ def build_mgyp_database(
     migration writes the protein dataset only, so this runs once after it, and again only to recover a lost
     MGYP database (`rebuild`). It is not part of the daily runs.
 
-    It loads the latest publication into a schema just created by mgyp_schema.sql, and holds the lake
-    throughout, so that no update writes it meanwhile. Without `rebuild`, the protein dataset must hold
-    the migration's publication only. Returns the day of the publication built from.
+    It reads the latest publication back, then loads it into a schema just created by mgyp_schema.sql,
+    and holds the lake throughout, so that no update writes it meanwhile. Without `rebuild`, the
+    protein dataset must hold the migration's publication only. Returns the day of the publication
+    built from.
 
     :param dsn: libpq connection string of the MGYP database, as proteindb_owner.
     :param root: The protein dataset's directory.
@@ -78,19 +79,20 @@ def build_mgyp_database(
     :param protein_id_start: The first protein id to allocate. By default, the protein dataset's
         highest + 1, or for a rebuild + LOST_MGYP_MARGIN.
     :raises lake.LakeLocked: If an update has the lake open.
+    :raises DatasetError: If the latest publication fails its read-back.
     """
     with lake.connect(root, read_only=True) as con:
-        publications = con.execute(
-            "SELECT uuid, day FROM lake.publication ORDER BY day"
-        ).fetchall()
+        publications = lake.publications(con)
         if not publications:
             raise BuildError("The protein dataset has no publication")
         if not rebuild and len(publications) > 1:
             raise BuildError(
                 f"The protein dataset has {len(publications)} publications, so this is a rebuild, which needs --rebuild"
             )
-        day = publications[-1][1]
-        at = f"AT (VERSION => {lake.latest_done(con, {uuid for uuid, _ in publications})})"
+        # There is no dataset_update to say whether the latest publication is done.
+        latest = publications[-1]
+        lake.read_back(con, latest)
+        at = f"AT (VERSION => {latest.snapshot})"
         top = {
             table: con.execute(
                 f"SELECT coalesce(max(id), 0) FROM {lake.table_name(table)} {at}"
@@ -141,9 +143,9 @@ def build_mgyp_database(
             conn.cursor().executemany(
                 "INSERT INTO dataset_update (uuid, day, status, finished_at, message)"
                 " VALUES (%s, %s, 'done', now(), 'built from the protein dataset')",
-                publications,
+                [(p.uuid, p.day) for p in publications],
             )
-    return day
+    return latest.day
 
 
 def tables() -> list[str]:

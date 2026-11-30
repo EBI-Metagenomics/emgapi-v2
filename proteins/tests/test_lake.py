@@ -1,3 +1,4 @@
+import shutil
 from datetime import date
 from uuid import uuid4
 
@@ -13,12 +14,19 @@ CONTIGS = f"(SELECT * FROM (VALUES {ROWS}) v(id, assembly_id, name, original_nam
 
 
 def publish(con, day, **rows):
-    """Inserts rows, given as SQL VALUES by table, and a publication record, in one commit."""
+    """Inserts rows, given as SQL VALUES by table, and a publication record with their checksums, in one commit."""
     uuid = uuid4()
+    checksums = {}
+    for table in lake.TABLES:
+        source = f"(FROM {lake.table_name(table)} LIMIT 0)"
+        if table in rows:
+            names = ", ".join(c for c, *_ in con.execute(source).description)
+            source = f"(SELECT * FROM (VALUES {rows[table]}) v({names}))"
+        checksums[table] = lake.checksum(con, table, source)
     con.execute("BEGIN")
     for table, values in rows.items():
         con.execute(f"INSERT INTO {lake.table_name(table)} VALUES {values}")
-    lake.insert_publication(con, uuid, day, [], {})
+    lake.insert_publication(con, uuid, day, [], checksums)
     con.execute("COMMIT")
     (snapshot,) = con.execute("SELECT id FROM lake.current_snapshot()").fetchone()
     return uuid, snapshot
@@ -108,3 +116,85 @@ def test_checksum_is_pinned_and_sees_rows_and_columns_change(tmp_path):
         assert con.execute("SELECT checksums FROM lake.publication").fetchall() == [
             ({"contig": stored},)
         ]
+
+
+def test_read_back_passes_a_publication_and_stops_on_a_lost_file_or_other_rows(
+    tmp_path,
+):
+    lake.create(tmp_path)
+    with lake.connect(tmp_path) as con:
+        publish(con, DAY1, contig=ROWS, **{"metadata/assemblies": "(7, 'ERZ1')"})
+        before = set((tmp_path / "data").rglob("*.parquet"))
+        publish(con, DAY2, contig=ROWS)
+        first, second = lake.publications(con)
+        lake.read_back(con, first)
+        lake.read_back(con, second)
+
+        with pytest.raises(DatasetError, match="does not match its record in contig"):
+            lake.read_back(
+                con,
+                second._replace(
+                    checksums={
+                        **second.checksums,
+                        "contig": {"rows": 2, "hi": 0, "lo": 0},
+                    }
+                ),
+            )
+        # As DuckLake deletes the files of a commit that reported an error (duckdb/ducklake#1685).
+        (lost,) = set((tmp_path / "data").rglob("*.parquet")) - before
+        lost.unlink()
+        with pytest.raises(
+            DatasetError, match=f"{second.uuid} of {DAY2} could not be read back"
+        ):
+            lake.read_back(con, second)
+        lake.read_back(con, first)
+
+
+def test_sync_files_syncs_the_files_a_publication_added_and_their_directories(
+    tmp_path, monkeypatch
+):
+    lake.create(tmp_path)
+    with lake.connect(tmp_path) as con:
+        publish(con, DAY1, contig=ROWS)
+        before = set((tmp_path / "data").rglob("*.parquet"))
+        publish(con, DAY2, contig=ROWS, **{"metadata/assemblies": "(7, 'ERZ1')"})
+        synced = []
+        monkeypatch.setattr(lake, "_fsync", synced.append)
+        lake.sync_files(con, tmp_path, lake.publications(con)[-1])
+
+    data = tmp_path / "data"
+    assert sorted(synced) == sorted(
+        [
+            *(set(data.rglob("*.parquet")) - before),
+            tmp_path,
+            data,
+            data / "main",
+            data / "main/contig",
+            data / "metadata",
+            data / "metadata/assemblies",
+        ]
+    )
+
+
+def test_a_backup_stands_alone_in_place_of_the_catalogue(tmp_path):
+    lake.create(tmp_path)
+    backups = tmp_path / lake.BACKUPS
+    # What a backup killed before its rename leaves.
+    (backups / ".killed.tmp").touch()
+    (backups / ".killed.tmp.wal").touch()
+    with lake.connect(tmp_path) as con:
+        uuid, snapshot = publish(con, DAY1, contig=ROWS)
+        lake.back_up(con, tmp_path, lake.publications(con)[-1])
+        publish(con, DAY2, contig=ROWS)
+    (backup,) = backups.iterdir()
+    assert backup.name == f"{DAY1}-{uuid}.ducklake"
+
+    # Restored as DuckLake documents, with the lost catalogue's WAL removed.
+    (tmp_path / lake.CATALOGUE).unlink()
+    (tmp_path / f"{lake.CATALOGUE}.wal").unlink(missing_ok=True)
+    shutil.copy(backup, tmp_path / lake.CATALOGUE)
+    with lake.connect(tmp_path, read_only=True) as con:
+        (publication,) = lake.publications(con)
+        assert (publication.uuid, publication.snapshot) == (uuid, snapshot)
+        assert count(con, "contig", snapshot) == 2
+        lake.read_back(con, publication)

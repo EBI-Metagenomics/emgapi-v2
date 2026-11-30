@@ -137,19 +137,18 @@ class Staged(NamedTuple):
     gene_callers: pa.Table
 
 
-def resolve(con: duckdb.DuckDBPyConnection) -> None:
+def resolve(con: duckdb.DuckDBPyConnection, root: Path) -> None:
     """Checks that the lake holds every done update, and finishes an update that published but did not finish.
 
     Publications and updates are matched by UUID, since a restored MGYP database can issue an update's id again.
 
     :param con: The lake, from lake.connect().
+    :param root: The protein dataset's directory.
     :raises DatasetUpdateError: If the lake lacks a done update, or has a publication that dataset_update lacks.
+    :raises DatasetError: If the publication of an update to finish fails its read-back.
     """
     published = {
-        uuid: (ids, checksums)
-        for uuid, ids, checksums in con.execute(
-            "SELECT uuid, assembly_proteins_ids, checksums FROM lake.publication"
-        ).fetchall()
+        publication.uuid: publication for publication in lake.publications(con)
     }
     updates = {
         uuid: (id, day, status)
@@ -170,14 +169,14 @@ def resolve(con: duckdb.DuckDBPyConnection) -> None:
             f"The protein dataset has publications that are not in dataset_update: {', '.join(map(str, sorted(unknown)))}."
             " The protein dataset is ahead of the MGYP database, so updating again would duplicate their rows"
         )
-    for uuid, (ids, checksums) in published.items():
+    for uuid, publication in published.items():
         id, day, status = updates[uuid]
         if status != DatasetUpdate.Status.DONE:
             logger.warning(
                 "finishing the update of %s, published by an update that ended before",
                 day,
             )
-            finish_update(id, ids, {table: c["rows"] for table, c in checksums.items()})
+            finalise(con, root, id, publication)
 
 
 def is_done(day: date) -> bool:
@@ -280,7 +279,7 @@ def choose_assembly_proteins() -> list[int]:
 
 def publish(
     con: duckdb.DuckDBPyConnection, uuid: UUID, day: date, staged: Staged, root: Path
-) -> dict[str, int]:
+) -> lake.Publication:
     """Matches the staged contigs and occurrences per assembly, and commits the rows, the metadata snapshot and the publication record.
 
     Within an assembly, contigs with one hash are one contig, and occurrences with one contig, start,
@@ -291,7 +290,7 @@ def publish(
     :param day: The day.
     :param staged: What read_staged_rows() read.
     :param root: The protein dataset's directory, which holds MGnify v1's copy.
-    :return: The number of rows added to each table.
+    :return: The publication.
     """
     new = {table: "new_" + table.replace("/", "_") for table in lake.TABLES}
     for table, data in (
@@ -335,33 +334,54 @@ def publish(
         )
     lake.insert_publication(con, uuid, day, staged.assembly_proteins_ids, checksums)
     con.execute("COMMIT")
-    return {table: c["rows"] for table, c in checksums.items()}
+    (publication,) = [p for p in lake.publications(con) if p.uuid == uuid]
+    return publication
 
 
-def finish_update(
-    update_id: int, assembly_proteins_ids: list[int], counts: dict[str, int]
+def finalise(
+    con: duckdb.DuckDBPyConnection,
+    root: Path,
+    update_id: int,
+    publication: lake.Publication,
 ) -> None:
+    """Checks a publication and backs up the catalogue, then finishes its update and deletes the oldest backups.
+
+    So an update is done only once readers can read its publication, its files are on disk, and the
+    latest backup of the catalogue holds it.
+
+    :param con: The lake, from lake.connect().
+    :param root: The protein dataset's directory.
+    :param update_id: The id of the DatasetUpdate row.
+    :param publication: The update's publication, the latest in the lake.
+    """
+    lake.read_back(con, publication)
+    lake.sync_files(con, root, publication)
+    lake.back_up(con, root, publication)
+    finish_update(update_id, publication)
+    lake.drop_old_backups(root)
+
+
+def finish_update(update_id: int, publication: lake.Publication) -> None:
     """Deletes the staged rows that a publication holds, and marks its update done. From here on, these rows exist only in the protein dataset.
 
     The update may be marked failed: a commit that reported an error may have committed.
 
     :param update_id: The id of the DatasetUpdate row.
-    :param assembly_proteins_ids: The records whose staged rows the publication holds.
-    :param counts: The rows that the publication added to each table.
+    :param publication: The update's publication.
     """
     with transaction.atomic(using=MGYP):
         # Occurrences first, for their foreign key to the contigs.
         for model in (StagedOccurrence, StagedContig, StagedProtein):
             model.objects.filter(
-                assembly_proteins_id__in=assembly_proteins_ids
+                assembly_proteins_id__in=publication.assembly_proteins_ids
             ).delete()
         DatasetUpdate.objects.filter(id=update_id).update(
             status=DatasetUpdate.Status.DONE,
             finished_at=timezone.now(),
-            assembly_proteins=len(assembly_proteins_ids),
-            proteins=counts["protein"],
-            contigs=counts["contig"],
-            occurrences=counts["occurrence"],
+            assembly_proteins=len(publication.assembly_proteins_ids),
+            proteins=publication.rows["protein"],
+            contigs=publication.rows["contig"],
+            occurrences=publication.rows["occurrence"],
         )
 
 

@@ -21,8 +21,8 @@ from workflows.prefect_utils.flows_utils import django_db_task as task
     task_run_name="Check the protein dataset against dataset_update",
     cache_policy=NO_CACHE,
 )
-def resolve(con: duckdb.DuckDBPyConnection) -> None:
-    daily_update.resolve(con)
+def resolve(con: duckdb.DuckDBPyConnection, root: Path) -> None:
+    daily_update.resolve(con, root)
 
 
 @task(task_run_name="Check if the dataset update of {day} is done")
@@ -47,15 +47,21 @@ def publish(
     day: date,
     staged: daily_update.Staged,
     root: Path,
-) -> dict[str, int]:
+) -> lake.Publication:
     return daily_update.publish(con, uuid, day, staged, root)
 
 
-@task(task_run_name="Finish dataset update {update_id}")
-def finish_update(
-    update_id: int, assembly_proteins_ids: list[int], counts: dict[str, int]
+@task(
+    task_run_name="Read back, back up and finish dataset update {update_id}",
+    cache_policy=NO_CACHE,
+)
+def finalise(
+    con: duckdb.DuckDBPyConnection,
+    root: Path,
+    update_id: int,
+    publication: lake.Publication,
 ) -> None:
-    daily_update.finish_update(update_id, assembly_proteins_ids, counts)
+    daily_update.finalise(con, root, update_id, publication)
 
 
 @flow(flow_run_name="Update the protein dataset")
@@ -81,7 +87,7 @@ def update_protein_dataset():
         logger.warning(str(e))
         return Completed(name="Skipped", message=str(e))
     with con:
-        resolve(con)
+        resolve(con, root)
         if is_done(day):
             logger.info(f"The dataset update of {day} is done already")
             return
@@ -92,10 +98,10 @@ def update_protein_dataset():
                 prefix="protein-dataset-update-", dir=EMG_CONFIG.proteins.tmp_dir
             ) as scratch:
                 staged = read_staged_rows(Path(scratch))
-                counts = publish(con, uuid, day, staged, root)
-                finish_update(update_id, staged.assembly_proteins_ids, counts)
+                publication = publish(con, uuid, day, staged, root)
+                finalise(con, root, update_id, publication)
         except Exception as e:
             # Marks the row failed only if finish_update did not commit.
             daily_update.record_error(update_id, e, failed=True)
             raise
-    logger.info(f"Updated the protein dataset with {day}: {counts}")
+    logger.info(f"Updated the protein dataset with {day}: {publication.rows}")

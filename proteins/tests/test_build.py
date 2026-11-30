@@ -10,6 +10,7 @@ from psycopg.conninfo import make_conninfo
 from proteins.dataset import lake, parquet_files
 from proteins.dataset.build import LOST_MGYP_MARGIN, BuildError, build_mgyp_database
 from proteins.dataset.export import daily_update
+from proteins.dataset.parquet_files import DatasetError
 from proteins.routers import MGYP
 from proteins.tests.conftest import owner_dsn, query
 
@@ -122,6 +123,9 @@ def publish(root, day, proteins, records=RECORDS):
     with lake.connect(root) as con:
         for table, values in new.items():
             con.register(table.replace("/", "_"), values)
+        checksums = {
+            table: lake.checksum(con, table, table.replace("/", "_")) for table in new
+        }
         con.execute("BEGIN")
         for table in new:
             if table.startswith("metadata/"):
@@ -130,7 +134,7 @@ def publish(root, day, proteins, records=RECORDS):
                 f"INSERT INTO {lake.table_name(table)} BY NAME SELECT * FROM {table.replace('/', '_')}"
             )
         lake.insert_publication(
-            con, uuid4(), day, [r["assembly_proteins_id"] for r in records], {}
+            con, uuid4(), day, [r["assembly_proteins_id"] for r in records], checksums
         )
         con.execute("COMMIT")
 
@@ -247,6 +251,18 @@ def test_a_duplicate_in_a_registry_stops_the_build_before_the_partitions(tmp_pat
     assert query("SELECT count(*) FROM proteindb.assembly_proteins") == [(0,)]
 
 
+def test_refuses_a_latest_publication_that_fails_its_read_back(migrated):
+    with lake.connect(migrated) as con:
+        (publication,) = lake.publications(con)
+    (path,) = (migrated / "data/main/protein").glob("*.parquet")
+    path.unlink()
+    with pytest.raises(
+        DatasetError, match=f"{publication.uuid} of {M} could not be read back"
+    ):
+        build_mgyp_database(owner_dsn(), migrated)
+    assert query("SELECT count(*) FROM proteindb.assembly_proteins") == [(0,)]
+
+
 def test_refuses_a_protein_dataset_with_no_publication(tmp_path):
     lake.create(tmp_path)
     with pytest.raises(BuildError, match="no publication"):
@@ -295,7 +311,7 @@ def test_a_rebuild_builds_the_latest_day_and_skips_the_margin_of_protein_ids(
     ) == published(migrated)
     # The next dataset update's first step finds the MGYP database level with the protein dataset.
     with lake.connect(migrated, read_only=True) as con:
-        daily_update.resolve(con)
+        daily_update.resolve(con, migrated)
 
 
 def test_command_builds_from_the_configured_protein_dataset(
