@@ -64,12 +64,19 @@ def finalise(
     daily_update.finalise(con, root, update_id, publication)
 
 
-@flow(flow_run_name="Update the protein dataset")
+@flow(
+    flow_run_name="Update the protein dataset",
+    retries=1,
+    retry_delay_seconds=30 * 60,
+)
 def update_protein_dataset():
     """Moves the staged rows of the MGYP database into a new publication of the protein dataset.
 
     The flow holds the lake's catalogue from start to end, so no other process writes to the protein
     dataset meanwhile. A flow run that finds it held changes nothing, and ends as Skipped.
+
+    A flow run that fails is retried once, 30 minutes later, from the start: its first step finishes or
+    leaves staged what the failed attempt left.
     """
     logger = get_run_logger()
     root = Path(EMG_CONFIG.proteins.dataset_dir)
@@ -87,7 +94,11 @@ def update_protein_dataset():
         logger.warning(str(e))
         return Completed(name="Skipped", message=str(e))
     with con:
-        resolve(con, root)
+        try:
+            resolve(con, root)
+        except Exception as e:
+            daily_update.record_stop(day, e)
+            raise
         if is_done(day):
             logger.info(f"The dataset update of {day} is done already")
             return

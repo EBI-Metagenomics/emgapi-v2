@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -15,7 +15,7 @@ pytestmark = [
     pytest.mark.usefixtures("mgyp_as_accession", "prefect_harness"),
 ]
 
-D1 = date(2026, 10, 1)
+D0, D1 = date(2026, 9, 30), date(2026, 10, 1)
 
 
 @pytest.fixture
@@ -119,3 +119,26 @@ def test_counts_the_mgyas_from_v1_and_reports_its_copy_once_unused(root):
     assert now.withheld == [] and now.from_v1 == 1
     assert "MGYAs whose metadata is from MGnify v1: 1" in now.report().splitlines()
     assert not any("v1" in problem for problem in now.problems())
+
+
+def test_reports_every_dataset_update_started_in_the_last_day(root):
+    now = datetime(2026, 10, 2, 8, tzinfo=timezone.utc)
+    for day, outcome, hours_ago, message in [
+        (D0, "failed", 25, "earlier"),
+        (D1, "failed", 23, "RuntimeError: crash"),
+        (D1, "done", 22.5, None),
+    ]:
+        query(
+            "INSERT INTO proteindb.dataset_update (day, status, started_at, message)"
+            " VALUES (%s, %s, %s, %s)",
+            [day, outcome, now - timedelta(hours=hours_ago), message],
+        )
+
+    assert status(root, now).report().splitlines()[1:4] == [
+        "Dataset updates started in the last day:",
+        f"  day {D1}, started at 2026-10-01 09:00:00+00:00: failed, RuntimeError: crash",
+        f"  day {D1}, started at 2026-10-01 09:30:00+00:00: done",
+    ]
+    assert status(root, now + timedelta(days=1)).report().splitlines()[1] == (
+        "Dataset updates started in the last day: none"
+    )

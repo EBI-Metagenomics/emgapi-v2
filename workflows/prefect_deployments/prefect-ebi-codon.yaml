@@ -528,6 +528,7 @@ deployments:
   description: |-
     Publish the staged rows of the MGYP database in the protein dataset, with its metadata snapshot.
     It holds the lake's catalogue from start to end. A run that finds it held changes nothing and ends as Skipped.
+    A run that fails is retried once, 30 minutes later.
   entrypoint: workflows/flows/proteins/update_protein_dataset.py:update_protein_dataset
   parameters: {}
   concurrency_limit: 1

@@ -117,12 +117,14 @@ def root(tmp_path, monkeypatch):
     return tmp_path
 
 
-def run(day, **kwargs):
+def run(day, retries=0, **kwargs):
     with patch.object(flows, "datetime") as now:
         now.now.return_value = datetime(
             day.year, day.month, day.day, 2, tzinfo=timezone.utc
         )
-        return flows.update_protein_dataset(**kwargs)
+        return flows.update_protein_dataset.with_options(
+            retries=retries, retry_delay_seconds=0
+        )(**kwargs)
 
 
 def staged():
@@ -484,6 +486,32 @@ def test_a_crash_at_each_step_ends_as_an_uninterrupted_update(
     assert written(root) == after
 
 
+@pytest.mark.parametrize(
+    "step", ["read_staged_rows", "publish"], ids=["before-commit", "after-commit"]
+)
+def test_a_failed_update_is_retried_once_in_the_same_run(root, stage, step):
+    stage("ERZ101")
+    expected = staged()
+    original = getattr(daily_update, step)
+    errors = [RuntimeError("crash")]
+
+    def failing_once(*args):
+        result = original(*args)
+        if errors:
+            raise errors.pop()
+        return result
+
+    with patch.object(daily_update, step, failing_once):
+        run(D1, retries=1)
+
+    assert in_dataset(root) == expected
+    assert staged() == NOTHING_STAGED
+    # After the commit, the retry finishes the failed update, and has nothing left to do.
+    assert statuses() == (
+        [(D1, "done")] if step == "publish" else [(D1, "failed"), (D1, "done")]
+    )
+
+
 def test_a_publication_whose_files_were_deleted_stops_updates_until_the_catalogue_is_restored(
     root, stage
 ):
@@ -515,7 +543,7 @@ def test_a_publication_whose_files_were_deleted_stops_updates_until_the_catalogu
     run(D2)
     assert in_dataset(root) == joined(day1, day2)
     assert staged() == NOTHING_STAGED
-    assert statuses() == [(D1, "done"), (D2, "failed"), (D2, "done")]
+    assert statuses() == [(D1, "done"), (D2, "failed"), (D2, "failed"), (D2, "done")]
 
 
 def test_each_update_backs_up_the_catalogue_and_keeps_the_latest_backups(
@@ -547,7 +575,18 @@ def test_a_done_update_missing_from_the_lake_stops_every_update_and_names_its_da
         with pytest.raises(daily_update.DatasetUpdateError, match=str(D1)):
             run(day)
     assert staged() == waiting
-    assert statuses() == [(D1, "done")]
+    # Each stopped update has a row, for the status report.
+    assert query(
+        "SELECT day, status, message FROM proteindb.dataset_update ORDER BY id"
+    )[1:] == [
+        (
+            day,
+            "failed",
+            f"DatasetUpdateError: The protein dataset lacks the done updates of {D1},"
+            " whose staged rows are deleted",
+        )
+        for day in (D1, D2)
+    ]
 
 
 def test_a_publication_that_dataset_update_lacks_stops_the_update(root, stage):
@@ -564,7 +603,7 @@ def test_a_publication_that_dataset_update_lacks_stops_the_update(root, stage):
         run(D2)
     assert written(root) == before
     assert staged() == waiting
-    assert statuses() == [(D1, "done")]
+    assert statuses() == [(D1, "done"), (D2, "failed")]
 
 
 @pytest.mark.parametrize("holder_reads_only", [False, True], ids=["update", "dump"])

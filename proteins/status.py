@@ -25,6 +25,8 @@ from proteins.routers import MGYP
 
 UPDATE_OVERDUE = timedelta(hours=36)
 STAGED_OVERDUE = timedelta(hours=48)
+# The check runs daily, so its report lists the dataset updates since the previous report.
+REPORTED_UPDATES = timedelta(days=1)
 # An MGYP has 12 digits.
 MAX_PROTEIN_ID = 10**12 - 1
 HEADROOM_WARNING = 0.9
@@ -44,7 +46,9 @@ LEGACY_VERSIONS = (
 class Status(NamedTuple):
     last_update: datetime | None  # when the latest done dataset update finished
     last_day: date | None
-    failed: list[tuple[date, str | None]]  # dataset updates that failed since then
+    updates: list[
+        tuple[date, str, datetime, str | None]
+    ]  # dataset updates started in the last day, oldest first
     staged: dict[str, int]
     oldest_staged: datetime | None
     last_protein_id: int
@@ -60,9 +64,12 @@ class Status(NamedTuple):
         return "\n".join(
             [
                 f"Last dataset update: day {self.last_day}, finished at {self.last_update}",
+                "Dataset updates started in the last day:"
+                + ("" if self.updates else " none"),
                 *(
-                    f"  failed since: day {day}: {message}"
-                    for day, message in self.failed
+                    f"  day {day}, started at {started_at}: {outcome}"
+                    + (f", {message}" if message else "")
+                    for day, outcome, started_at, message in self.updates
                 ),
                 "Staged rows: "
                 + ", ".join(f"{table} {rows}" for table, rows in self.staged.items())
@@ -122,20 +129,23 @@ class Status(NamedTuple):
         return found
 
 
-def status(root: Path) -> Status:
+def status(root: Path, now: datetime | None = None) -> Status:
     """The state of the MGYP database, and of MGnify v1's copy in the protein dataset.
 
     :param root: The protein dataset's directory.
+    :param now: The time to report up to, by default now.
     """
+    now = now or datetime.now(timezone.utc)
     last = (
         DatasetUpdate.objects.filter(status=DatasetUpdate.Status.DONE)
         .order_by("-day", "-id")
         .first()
     )
-    failed = DatasetUpdate.objects.filter(status=DatasetUpdate.Status.FAILED)
-    if last:
-        failed = failed.filter(started_at__gt=last.finished_at)
-    failed = list(failed.order_by("id").values_list("day", "message"))
+    updates = list(
+        DatasetUpdate.objects.filter(started_at__gt=now - REPORTED_UPDATES)
+        .order_by("started_at", "id")
+        .values_list("day", "status", "started_at", "message")
+    )
 
     staged, oldest = {}, []
     for model in STAGED_MODELS:
@@ -166,7 +176,7 @@ def status(root: Path) -> Status:
     return Status(
         last.finished_at if last else None,
         last.day if last else None,
-        failed,
+        updates,
         staged,
         min(oldest, default=None),
         last_protein_id,

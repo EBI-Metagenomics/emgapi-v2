@@ -60,12 +60,12 @@ The source is the pipeline that called the genes. Today it is always `assembly_a
 | `ingest_assembly_proteins_deployment` | Trigger on the completion of the `copy_assembly_batch_results` flow, which `run_assembly_batch` runs at its end, or by hand | Lists the pending analyses (state `ANALYSIS_ANNOTATIONS_IMPORTED`, a pipeline version with gene-caller rules, no assembly proteins record yet, the lowest id of each ERZ and version), and starts one chunk flow for each chunk of one study. Does not wait. |
 | `ingest_assembly_proteins_chunk_deployment` | Started by the flow above | Ingests each analysis of the chunk. A failed analysis does not stop the others. |
 | `ingest_analysis_proteins_deployment` | By hand | Ingests one MGYA, or every annotated analysis of one ERZ, of a pipeline version with gene-caller rules. |
-| `update_protein_dataset_deployment` | 02:00 UTC | Publishes the staged rows in the protein dataset, reads the publication back, syncs its files, and backs up the catalogue to `backups/`, keeping the last 7, before it deletes the rows from staging. Holds the lake from start to end: a run that finds it held changes nothing and ends as `Skipped`. |
+| `update_protein_dataset_deployment` | 02:00 UTC | Publishes the staged rows in the protein dataset, reads the publication back, syncs its files, and backs up the catalogue to `backups/`, keeping the last 7, before it deletes the rows from staging. Holds the lake from start to end: a run that finds it held changes nothing and ends as `Skipped`. A run that fails is retried once, 30 minutes later. |
 | `check_proteins_status_deployment` | 08:00 UTC | Logs the state, and fails if any check fails. |
 
 The schedules and the trigger are inactive until cutover.
 
-`check_proteins_status` logs the state, and each failed check. Run the deployment by hand to see the state now. The checks fail when:
+`check_proteins_status` logs the state, with every dataset update started in the last day, and each failed check. Run the deployment by hand to see the state now. The checks fail when:
 
 - the last dataset update finished more than 36 h ago, or there has been none;
 - a staged row is more than 48 h old;
@@ -85,7 +85,7 @@ The schedules and the trigger are inactive until cutover.
 | `IncompleteRerun` | Find out why a second run of the same ERZ and `major.minor` predicted proteins that the first did not. Nothing was written. |
 | `AnalysisAlreadyRecorded` | The MGYA already has a record of another ERZ or `major.minor`, named in the error. Find out which is right, that record or the analysis in emgapi-v2. Nothing was written. |
 | `UnsupportedPipelineVersion`, `NotImplementedError`, or the check reports a pipeline version with no gene-caller rule | The pipeline version of the analysis has no rule yet. Add it to `GeneCaller.BY_PIPELINE_VERSION` and `Analysis.predicted_genes_files()`. |
-| A dataset update failed | Run it again, or wait for the next run. An update that failed before it published leaves its rows staged for the next one. If it published, the next one's first step finishes it, reading its publication back before it deletes the staged rows, so they are never published twice. |
+| A dataset update failed | The flow run retries it once, 30 minutes later, and the next day's run takes over if the retry fails too. To publish sooner, run it again. An update that failed before it published leaves its rows staged for the next one. If it published, the next one's first step finishes it, reading its publication back before it deletes the staged rows, so they are never published twice. |
 | A dataset update fails with "could not be read back" or "does not match its record" | A publication that did not finish has lost files or holds other rows than were staged, as when DuckLake deletes the files of a commit that reported an error. Its rows are still staged, and every update stops there. Restore the catalogue, as below, from the newest backup whose name lacks the publication's UUID, which the error gives. The next update publishes the rows again. |
 | The lake's catalogue is lost or damaged, or must be restored | Pause the schedule of `update_protein_dataset_deployment`, and check that nothing has the lake open. Remove `catalog.ducklake` and `catalog.ducklake.wal`, since DuckDB refuses a catalogue with another's WAL beside it, and copy a backup from `backups/` to `catalog.ducklake`: the newest, which holds every done update, unless a row above says otherwise. Resume the schedule. |
 | A dataset update fails with "The protein dataset lacks the done updates of" | The lake was restored to before those publications, whose staged rows are deleted, so no update can publish them again. Stop the update's schedule. If only the catalogue was restored, restore it again from the newest file in `backups/`, as above, which holds every done update. If the whole protein dataset was restored, its later files and backups are lost too, and must come back from a later backup of the file system. |
@@ -109,8 +109,8 @@ DuckDB locks the lake's catalogue, `catalog.ducklake`, for as long as a process 
 - the schema, the roles' privileges, the router and the `proteins.W001` warning;
 - accessioning: new and known proteins, reruns, an MGYA already recorded under another version, a kill before and after the commit, concurrent analyses meeting the same new proteins, and lookups that read one partition per query;
 - the listing of pending analyses, the chunks, and ingestion by hand;
-- every step of the dataset update, a crash at each step, a publication whose files were deleted after its commit, which stops updates until the catalogue is restored from its backup, an analysis committed while an update reads, a record withheld from the snapshot, an update that finds the lake held, and a lake that lacks a done update or holds a publication that `dataset_update` lacks;
+- every step of the dataset update, a crash at each step, a failure retried before and after the commit, a publication whose files were deleted after its commit, which stops updates until the catalogue is restored from its backup, an analysis committed while an update reads, a record withheld from the snapshot, an update that finds the lake held, and a lake that lacks a done update or holds a publication that `dataset_update` lacks;
 - an assembly's records sharing its contigs and occurrences, on the same day and on later days, and a migrated assembly that holds a contig twice;
 - the lake: its tables, its lock, the publication's checksums, its read-back, the sync of its files, the catalogue's backups, and the metadata snapshot;
-- every status check;
+- every status check, and the report of the last day's dataset updates;
 - the MGYP database build, a rebuild after the database is lost, and a build refused by the read-back.

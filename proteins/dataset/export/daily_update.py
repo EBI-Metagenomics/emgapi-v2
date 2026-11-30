@@ -385,6 +385,25 @@ def finish_update(update_id: int, publication: lake.Publication) -> None:
         )
 
 
+def record_stop(day: date, error: Exception) -> None:
+    """Records an update that its first step stopped, as a failed update, so that the status report lists it.
+
+    :param day: The day of the update.
+    :param error: The error.
+    """
+    now = timezone.now()
+    try:
+        DatasetUpdate.objects.create(
+            day=day,
+            status=DatasetUpdate.Status.FAILED,
+            started_at=now,
+            finished_at=now,
+            message=f"{type(error).__name__}: {error}",
+        )
+    except Exception:
+        logger.exception("could not record the stop of the dataset update of %s", day)
+
+
 def record_error(update_id: int, error: Exception, failed: bool) -> None:
     """Records an error on the update's row, as far as it still can.
 
