@@ -104,6 +104,10 @@ ALTER TABLE staged_occurrence SET (autovacuum_vacuum_scale_factor = 0, autovacuu
 -- One row for each run of the dataset update.
 CREATE TABLE dataset_update (
     id                bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    -- Links the run to its publication in the protein dataset, which stores it. Not the id: restored
+    -- from a backup, this database issues again the ids issued since the backup, so a new run could get
+    -- the id of a publication already in the dataset.
+    uuid              uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
     day               date NOT NULL,
     status            text NOT NULL CHECK (status IN ('running', 'done', 'failed')),
     started_at        timestamptz NOT NULL DEFAULT now(),

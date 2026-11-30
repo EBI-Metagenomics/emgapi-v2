@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from typing import Iterable
+from uuid import uuid4
 
 from django.db import connections, models
 from django.db.models.functions import Now
@@ -335,6 +336,7 @@ class DatasetUpdate(MGnifyProteinsBase):
         FAILED = "failed"
 
     id = models.BigAutoField(primary_key=True)
+    uuid = models.UUIDField(default=uuid4)
     day = models.DateField()
     status = models.TextField(choices=Status)
     started_at = models.DateTimeField()
