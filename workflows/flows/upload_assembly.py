@@ -523,9 +523,7 @@ def submit_assembly_slurm(
             working_dir=manifest.parent,
         )
     except Exception as e:
-        if isinstance(e, ClusterJobFailedException) and is_webin_cli_abs_consent_error(
-            manifest, e.message
-        ):
+        if is_webin_cli_abs_consent_error(manifest, getattr(e, "message", None)):
             logger.error(
                 f"webin-cli upload for {mgnify_assembly} failed: Webin account {username} has not completed "
                 f"the Access and Benefit Sharing (ABS) acknowledgement."

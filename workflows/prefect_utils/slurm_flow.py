@@ -485,8 +485,10 @@ def run_subprocess(
         logger.error(f"Failed to run subprocess: {e}")
         try:
             os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        except ProcessLookupError as lookup_error:
+            logger.warning(
+                f"Subprocess {process.pid} already exited before termination: {lookup_error}"
+            )
         process.wait()
 
         # Refresh Django connections before saving after the subprocess wait.
