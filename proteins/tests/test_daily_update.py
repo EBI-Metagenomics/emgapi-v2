@@ -606,6 +606,40 @@ def test_a_publication_that_dataset_update_lacks_stops_the_update(root, stage):
     assert statuses() == [(D1, "done"), (D2, "failed")]
 
 
+def test_an_update_given_a_lost_updates_id_by_a_restore_does_not_take_its_publication(
+    root, stage
+):
+    stage("ERZ101")
+    run(D1)
+    stage("ERZ29562087")
+    waiting = staged()
+    with (
+        patch.object(daily_update, "finalise", side_effect=RuntimeError("crash")),
+        pytest.raises(RuntimeError),
+    ):
+        run(D2)
+    # As after a restore of the MGYP database to before that update, which issues its id again.
+    with psycopg.connect(owner_dsn(), autocommit=True) as conn:
+        lost_id, lost_uuid = conn.execute(
+            "DELETE FROM dataset_update WHERE day = %s RETURNING id, uuid", [D2]
+        ).fetchone()
+        conn.execute(
+            f"ALTER TABLE dataset_update ALTER COLUMN id RESTART WITH {lost_id}"
+        )
+    before = written(root)
+
+    for _ in range(2):
+        with pytest.raises(daily_update.DatasetUpdateError, match=str(lost_uuid)):
+            run(D2)
+    # The second run finds the first's row, with the lost update's id, and still leaves the publication alone.
+    assert query(
+        "SELECT id, status FROM proteindb.dataset_update WHERE day = %s ORDER BY id",
+        [D2],
+    ) == [(lost_id, "failed"), (lost_id + 1, "failed")]
+    assert written(root) == before
+    assert staged() == waiting
+
+
 @pytest.mark.parametrize("holder_reads_only", [False, True], ids=["update", "dump"])
 def test_an_update_that_finds_the_lake_held_is_skipped_and_changes_nothing(
     root, stage, holder_reads_only

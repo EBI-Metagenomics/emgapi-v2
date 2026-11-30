@@ -72,7 +72,9 @@ HELD = (
 )
 # The lowest id of each contig hash, and of each occurrence's contig, start, end, strand and
 # protein, in the held assemblies' rows. An occurrence's contig is the lowest id of its hash, since
-# a migrated occurrence may be on a higher-id copy of its contig.
+# a migrated occurrence may be on a higher-id copy of its contig. The join to existing_contig keeps
+# only the held assemblies' contigs anyway, but filtering them by assembly lets the read skip the
+# other assemblies' row groups.
 EXISTING = {
     "contig": "SELECT assembly_id, hash, min(id) AS id FROM lake_contig"
     " WHERE assembly_id IN (SELECT assembly_id FROM held) GROUP BY ALL",
@@ -80,7 +82,8 @@ EXISTING = {
     " o.protein_id, min(o.id) AS id FROM lake_occurrence o"
     " JOIN lake_contig c ON c.id = o.contig_id"
     " JOIN existing_contig e ON e.assembly_id = c.assembly_id AND e.hash = c.hash"
-    " WHERE o.assembly_id IN (SELECT assembly_id FROM held) GROUP BY ALL",
+    " WHERE o.assembly_id IN (SELECT assembly_id FROM held)"
+    " AND c.assembly_id IN (SELECT assembly_id FROM held) GROUP BY ALL",
 }
 # The id each staged contig and occurrence takes: the lowest existing one of its assembly that it
 # matches, or else the lowest staged one.
