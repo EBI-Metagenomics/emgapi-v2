@@ -8,7 +8,6 @@ from psycopg.conninfo import make_conninfo
 
 from proteins.dataset import parquet_files
 from proteins.dataset.build import LOST_MGYP_MARGIN, BuildError, build_mgyp_database
-from proteins.dataset.export import daily_update
 from proteins.routers import MGYP
 from proteins.tests.conftest import owner_dsn, query
 
@@ -292,8 +291,6 @@ def test_a_rebuild_builds_the_latest_day_and_skips_the_margin_of_protein_ids(
         (M, "done"),
         (D, "done"),
     ]
-    # The next dataset update's first step finds the MGYP database level with the protein dataset.
-    daily_update.clean_up_failed_update(migrated)
 
 
 def test_command_builds_from_the_configured_protein_dataset(

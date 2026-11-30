@@ -1,16 +1,13 @@
-import subprocess
-import sys
 from datetime import date
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
 from proteins.dataset import lake
-from proteins.dataset.parquet_files import SCHEMAS, DatasetError
+from proteins.dataset.parquet_files import DatasetError
+from proteins.tests.conftest import hold_lake
 
 DAY1, DAY2 = date(2026, 9, 1), date(2026, 9, 2)
-REPOSITORY = Path(__file__).parents[2]
 ROWS = "(2, 7, 'c2', NULL, 90, '\\x00\\xff'::BLOB, NULL), (1, 7, 'c1', 'NODE_1', 120, '\\x01'::BLOB, 3.5)"
 CONTIGS = f"(SELECT * FROM (VALUES {ROWS}) v(id, assembly_id, name, original_name, length, hash, kmer_coverage))"
 
@@ -21,9 +18,7 @@ def publish(con, day, **rows):
     con.execute("BEGIN")
     for table, values in rows.items():
         con.execute(f"INSERT INTO {lake.table_name(table)} VALUES {values}")
-    con.execute(
-        "INSERT INTO lake.publication VALUES (?, ?, [], MAP {})", [str(uuid), day]
-    )
+    lake.insert_publication(con, uuid, day, [], {})
     con.execute("COMMIT")
     (snapshot,) = con.execute("SELECT id FROM lake.current_snapshot()").fetchone()
     return uuid, snapshot
@@ -43,7 +38,7 @@ def test_create_makes_an_empty_lake_with_every_table(tmp_path):
         lake.create(tmp_path)
 
     with lake.connect(tmp_path, read_only=True) as con:
-        for table in [*SCHEMAS, "publication"]:
+        for table in [*lake.TABLES, "publication"]:
             assert con.execute(
                 f"SELECT count(*) FROM {lake.table_name(table)}"
             ).fetchone() == (0,)
@@ -82,26 +77,8 @@ def test_latest_done_skips_a_publication_not_done(tmp_path):
 @pytest.mark.parametrize("holder_reads_only", [False, True])
 def test_a_second_process_finds_the_lake_locked(tmp_path, holder_reads_only):
     lake.create(tmp_path)
-    holder = subprocess.Popen(
-        [
-            sys.executable,
-            "-c",
-            "import sys; from pathlib import Path; from proteins.dataset import lake;"
-            f"con = lake.connect(Path(sys.argv[1]), read_only={holder_reads_only});"
-            "print('open', flush=True); sys.stdin.read()",
-            str(tmp_path),
-        ],
-        cwd=REPOSITORY,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        text=True,
-    )
-    try:
-        assert holder.stdout.readline() == "open\n"
-        with pytest.raises(lake.LakeLocked):
-            lake.connect(tmp_path, read_only=not holder_reads_only)
-    finally:
-        holder.communicate()
+    with hold_lake(tmp_path, holder_reads_only), pytest.raises(lake.LakeLocked):
+        lake.connect(tmp_path, read_only=not holder_reads_only)
     lake.connect(tmp_path).close()
 
 
@@ -125,3 +102,9 @@ def test_checksum_is_pinned_and_sees_rows_and_columns_change(tmp_path):
         assert (
             lake.checksum(con, "contig", f"(FROM {CONTIGS} ORDER BY id DESC)") == stored
         )
+
+        # Beyond 64 bits, as hi and lo are, a checksum is stored exactly.
+        lake.insert_publication(con, uuid4(), DAY1, [1], {"contig": stored})
+        assert con.execute("SELECT checksums FROM lake.publication").fetchall() == [
+            ({"contig": stored},)
+        ]

@@ -1,5 +1,7 @@
 import os
 import subprocess
+import sys
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -18,6 +20,7 @@ from proteins.accessioning.predicted_genes import read_predicted_genes
 from proteins.dataset import parquet_files
 from proteins.routers import MGYP
 
+REPOSITORY = Path(__file__).parents[2]
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 SQL = Path(__file__).parent.parent / "sql"
 SCHEMA_SQL, ROLES_SQL = SQL / "mgyp_schema.sql", SQL / "mgyp_roles.sql"
@@ -210,6 +213,30 @@ def write_v1_analyses(root: Path, *mgyas, **values):
             parquet_files.SCHEMAS["v1/analyses"],
         ),
     )
+
+
+@contextmanager
+def hold_lake(root: Path, read_only: bool):
+    """Has another process hold the lake under root: an update, or a release's dump if read_only."""
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from pathlib import Path; from proteins.dataset import lake;"
+            f"con = lake.connect(Path(sys.argv[1]), read_only={read_only});"
+            "print('open', flush=True); sys.stdin.read()",
+            str(root),
+        ],
+        cwd=REPOSITORY,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout.readline() == "open\n"
+        yield
+    finally:
+        holder.communicate()
 
 
 class Killed(BaseException):

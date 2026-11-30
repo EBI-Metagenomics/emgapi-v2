@@ -5,6 +5,7 @@ to write, or any number to read. Like parquet_files, this module does not import
 the release pipeline and the migration can read the lake the same way.
 """
 
+from datetime import date
 from pathlib import Path
 from uuid import UUID
 
@@ -13,6 +14,9 @@ import duckdb
 from proteins.dataset.parquet_files import SCHEMAS, SORT_ORDER, DatasetError
 
 CATALOGUE = "catalog.ducklake"
+# MGnify v1's copy stays a file beside the lake: the metadata snapshot reads it, and no publication holds it.
+TABLES = [table for table in SCHEMAS if table != "v1/analyses"]
+CHECKSUM = "STRUCT(rows BIGINT, hi HUGEINT, lo HUGEINT)"
 
 
 class LakeLocked(Exception):
@@ -31,8 +35,10 @@ def _quote(value) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
 
-def _attach(root: Path, read_only: bool) -> duckdb.DuckDBPyConnection:
-    con = duckdb.connect()
+def _attach(
+    root: Path, read_only: bool, config: dict | None = None
+) -> duckdb.DuckDBPyConnection:
+    con = duckdb.connect(config=config or {})
     options = f"DATA_PATH {_quote(f'{root}/data/')}" + (
         ", READ_ONLY" if read_only else ""
     )
@@ -48,16 +54,19 @@ def _attach(root: Path, read_only: bool) -> duckdb.DuckDBPyConnection:
     return con
 
 
-def connect(root: Path, read_only: bool = False) -> duckdb.DuckDBPyConnection:
+def connect(
+    root: Path, read_only: bool = False, config: dict | None = None
+) -> duckdb.DuckDBPyConnection:
     """A connection with the lake attached as `lake`, kept for the whole of a run.
 
     :param root: The protein dataset's directory.
     :param read_only: Whether to only read, as the release's dump does.
+    :param config: DuckDB's settings, such as its memory limit.
     :raises LakeLocked: If another process has the catalogue open, unless both only read.
     """
     if not (root / CATALOGUE).is_file():
         raise DatasetError(f"{root} has no lake")
-    return _attach(root, read_only)
+    return _attach(root, read_only, config)
 
 
 def create(root: Path) -> None:
@@ -77,11 +86,10 @@ def create(root: Path) -> None:
             ("data_inlining_row_limit", 0),
         ):
             con.execute(f"CALL lake.set_option('{option}', '{value}')")
-        for schema in sorted(
-            {table.split("/")[0] for table in SCHEMAS if "/" in table}
-        ):
+        for schema in sorted({table.split("/")[0] for table in TABLES if "/" in table}):
             con.execute(f"CREATE SCHEMA lake.{schema}")
-        for table, schema in SCHEMAS.items():
+        for table in TABLES:
+            schema = SCHEMAS[table]
             types = con.from_arrow(schema.empty_table()).types
             columns = [
                 f"{field.name} {type}{'' if field.nullable else ' NOT NULL'}"
@@ -97,17 +105,46 @@ def create(root: Path) -> None:
                 f"ALTER TABLE {table_name(table)} SET SORTED BY ({', '.join(order)})"
             )
         # One row for each publication, inlined so that it stays in the catalogue and its backups.
-        con.execute("""
+        con.execute(f"""
             CREATE TABLE lake.publication (
                 uuid UUID NOT NULL,
                 day DATE NOT NULL,
                 assembly_proteins_ids INTEGER[] NOT NULL,
-                checksums MAP(VARCHAR, STRUCT(rows BIGINT, hi HUGEINT, lo HUGEINT)) NOT NULL
+                checksums MAP(VARCHAR, {CHECKSUM}) NOT NULL
             )
             """)
         con.execute(
             "CALL lake.set_option('data_inlining_row_limit', 10, table_name => 'publication')"
         )
+
+
+def insert_publication(
+    con: duckdb.DuckDBPyConnection,
+    uuid: UUID,
+    day: date,
+    assembly_proteins_ids: list[int],
+    checksums: dict[str, dict],
+) -> None:
+    """Adds a publication record, in the caller's transaction.
+
+    The checksums go in as text, since DuckDB rounds a Python int beyond 64 bits in a map to a DOUBLE.
+
+    :param con: A connection from connect().
+    :param uuid: The UUID of the update's row in dataset_update.
+    :param day: The update's day.
+    :param assembly_proteins_ids: The records whose staged rows the publication holds.
+    :param checksums: By table, the checksum() of the rows that the publication adds.
+    """
+    con.execute(
+        f"INSERT INTO lake.publication VALUES (?, ?, ?, MAP(?::VARCHAR[], ?::{CHECKSUM}[]))",
+        [
+            str(uuid),
+            day,
+            assembly_proteins_ids,
+            list(checksums),
+            [{field: str(n) for field, n in c.items()} for c in checksums.values()],
+        ],
+    )
 
 
 def latest_done(con: duckdb.DuckDBPyConnection, done: set[UUID]) -> int:
