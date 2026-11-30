@@ -21,9 +21,8 @@ from workflows.prefect_utils.testing_utils import run_flow_and_capture_logs
 @pytest.mark.django_db(transaction=True)
 def test_prefect_assembly_upload_flow_assembly_metaspades(
     prefect_harness,
-    mock_cluster_can_accept_jobs_yes,
-    mock_start_cluster_job,
-    mock_check_cluster_job_all_completed,
+    mock_job_process,
+    mock_process_completion,
     raw_read_ena_study,
     raw_reads_mgnify_study,
     raw_read_run,
@@ -119,8 +118,8 @@ def test_prefect_assembly_upload_flow_assembly_metaspades(
     assert ena_api_read_run.call_count == 1
 
     # webin-cli cluster job
-    mock_start_cluster_job.assert_called()
-    mock_check_cluster_job_all_completed.assert_called()
+    mock_job_process.assert_called()
+    mock_process_completion.assert_called()
 
     assert (
         mg_models.Assembly.objects.filter(status__assembly_uploaded=True).count() == 1
@@ -160,16 +159,10 @@ def test_prefect_assembly_upload_flow_post_assembly_sanity_check_not_passed(
 
     assembly = mgnify_assembly_completed_uploader_sanity_check.first()
 
-    logged_uploader_result = run_flow_and_capture_logs(
-        upload_assembly,
-        assembly_id=assembly.id,
-        dry_run=True,
-    )
-
-    assert (
-        f"Assembly {assembly} did not pass sanity check. No further action."
-        in logged_uploader_result.logs
-    )
+    state = upload_assembly(assembly_id=assembly.id, dry_run=True, return_state=True)
+    assert state.is_failed()
+    with pytest.raises(ValueError, match="failed the sanity check"):
+        state.result()
 
     assert (
         mg_models.Assembly.objects.filter(status__post_assembly_qc_failed=True).count()
@@ -185,7 +178,7 @@ def test_prefect_assembly_upload_flow_post_assembly_sanity_check_not_passed(
 @pytest.mark.django_db(transaction=True)
 def test_prefect_assembly_upload_flow_fails_if_contigs_file_missing(
     prefect_harness,
-    mock_start_cluster_job,
+    mock_job_process,
     mgnify_assemblies_completed,
     tmp_path,
 ):
@@ -200,7 +193,7 @@ def test_prefect_assembly_upload_flow_fails_if_contigs_file_missing(
     with pytest.raises(FileNotFoundError, match="Contigs file for assembly"):
         upload_assembly(assembly_id=assembly.id, dry_run=True)
 
-    mock_start_cluster_job.assert_not_called()
+    mock_job_process.assert_not_called()
 
     assembly.refresh_from_db()
     assert not assembly.status.get(
@@ -251,7 +244,7 @@ def test_process_study_multiple_assemblies(
 @pytest.mark.django_db(transaction=True)
 def test_prefect_assembly_upload_flow_blocked_for_unsupported_experiment_type(
     prefect_harness,
-    mock_start_cluster_job,
+    mock_job_process,
     raw_reads_mgnify_study,
     raw_read_run,
     mgnify_assemblies_completed,
@@ -272,7 +265,7 @@ def test_prefect_assembly_upload_flow_blocked_for_unsupported_experiment_type(
     with pytest.raises(Exception, match=curation_url):
         upload_assembly(assembly_id=assembly.id, dry_run=True)
 
-    mock_start_cluster_job.assert_not_called()
+    mock_job_process.assert_not_called()
 
     assembly.refresh_from_db()
     assert assembly.status.get(
