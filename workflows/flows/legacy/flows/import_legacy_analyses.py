@@ -4,6 +4,8 @@ from pathlib import Path
 from django.utils.text import slugify
 from prefect import get_run_logger
 from prefect.artifacts import create_table_artifact
+from prefect.cache_policies import INPUTS, NONE, RUN_ID
+from prefect.task_runners import ProcessPoolTaskRunner
 from sqlalchemy import select
 
 import activate_django_first  # noqa
@@ -42,15 +44,39 @@ from workflows.flows.legacy.tasks.make_study_from_legacy_emg_db import (
     make_study_from_legacy_emg_db,
 )
 from workflows.prefect_utils.flows_utils import django_db_flow as flow
+from workflows.prefect_utils.flows_utils import django_db_task as task
 
 
-@flow(
-    name="Import Legacy (pre-V6) Analyses",
-    flow_run_name="Import legacy analyses from study: {mgys}",
+@task(retries=4, retry_delay_seconds=[10, 30, 60, 120], cache_policy=NONE)
+def sync_legacy_sample_metadata(sample_accession: str) -> None:
+    """Retry ENA sample metadata requests after temporary failures."""
+    import ena.models
+
+    sync_sample_metadata_from_ena(
+        ena.models.Sample.objects.get(accession=sample_accession)
+    )
+
+
+@task(retries=4, retry_delay_seconds=[10, 30, 60, 120], cache_policy=NONE)
+def sync_legacy_study_metadata(study_accession: str) -> None:
+    """Retry ENA privacy and study metadata requests after temporary failures."""
+    import ena.models
+
+    study = ena.models.Study.objects.get(accession=study_accession)
+    sync_privacy_state_of_ena_study_and_derived_objects(study)
+    sync_study_metadata_from_ena(study)
+
+
+@task(
+    name="Import legacy study",
+    task_run_name="Import legacy analyses from study: {mgys}",
+    cache_policy=RUN_ID + INPUTS,
+    persist_result=True,
+    refresh_cache=False,
 )
-def import_legacy_analyses(mgys: str, fetch_functions: bool = False):
+def import_legacy_study(mgys: str, fetch_functions: bool = False) -> None:
     """
-    This flow will iteratively import analyses (made with MGnify V1-V5 pipelines)
+    This task will iteratively import analyses (made with MGnify V1-V5 pipelines)
     into the EMG DB.
 
     It connects to the legacy EMG MySQL and Mongo DBs, but not through Django.
@@ -61,6 +87,7 @@ def import_legacy_analyses(mgys: str, fetch_functions: bool = False):
 
     logger = get_run_logger()
 
+    logger.info(f"Importing study {mgys}")
     study_id = int(mgys.upper().lstrip("MGYS"))
 
     with legacy_emg_db_session() as session:
@@ -78,7 +105,7 @@ def import_legacy_analyses(mgys: str, fetch_functions: bool = False):
         for legacy_analysis in legacy_study.analysis_jobs:
             legacy_sample = legacy_analysis.sample
             sample = make_sample_from_legacy_emg_db(legacy_sample, study)
-            sync_sample_metadata_from_ena(sample.ena_sample)
+            sync_legacy_sample_metadata(sample.ena_sample.accession)
             run, assembly = None, None
             if legacy_analysis.run:
                 run = make_run_from_legacy_emg_db(legacy_analysis.run, study)
@@ -169,8 +196,7 @@ def import_legacy_analyses(mgys: str, fetch_functions: bool = False):
             )
             analysis.save()
 
-        sync_privacy_state_of_ena_study_and_derived_objects(study.ena_study)
-        sync_study_metadata_from_ena(study.ena_study)
+        sync_legacy_study_metadata(study.ena_study.accession)
 
         # clear existing downloads in case we are retrying
         study.downloads = []
@@ -223,16 +249,27 @@ def import_legacy_analyses(mgys: str, fetch_functions: bool = False):
 
 
 @flow(
+    name="Import Legacy (pre-V6) Analyses",
+    flow_run_name="Import legacy analyses from study: {mgys}",
+)
+def import_legacy_analyses(mgys: str, fetch_functions: bool = False) -> None:
+    """Keep the single-study deployment available."""
+    import_legacy_study(mgys=mgys, fetch_functions=fetch_functions)
+
+
+@flow(
     name="Import all legacy analyses",
     flow_run_name="Import legacy analyses from all known studies",
+    task_runner=ProcessPoolTaskRunner(max_workers=10),
 )
 def import_all_legacy_analyses(fetch_functions: bool = False, mgys_after: int = 0):
     """
     Imports all legacy analyses from all known studies.
 
-    This function retrieves a list of all studies and processes each study to
-    import legacy analyses. It optionally fetches associated functions during
-    the import process.
+    Import up to ten studies in separate processes. Completed study tasks are
+    cached in Prefect result storage for retries of this flow run. A new
+    flow run imports all selected studies again. Failed studies fail the parent
+    flow after all study tasks finish.
 
     :param fetch_functions: Boolean indicating whether to fetch associated
         functions during the import process.
@@ -253,11 +290,15 @@ def import_all_legacy_analyses(fetch_functions: bool = False, mgys_after: int = 
     logger.info(f"Found {len(study_ids)} legacy studies to import")
     failed_study_accessions = []
 
-    for study_id in study_ids:
-        mgys = f"MGYS{study_id:08d}"
-        logger.info(f"Importing study {mgys}")
+    futures = {
+        f"MGYS{study_id:08d}": import_legacy_study.submit(
+            mgys=f"MGYS{study_id:08d}", fetch_functions=fetch_functions
+        )
+        for study_id in study_ids
+    }
+    for mgys, future in futures.items():
         try:
-            import_legacy_analyses(mgys=mgys, fetch_functions=fetch_functions)
+            future.result()
         except Exception as e:
             logger.error(f"Failed to import study {mgys}: {e}")
             failed_study_accessions.append(mgys)
@@ -267,4 +308,8 @@ def import_all_legacy_analyses(fetch_functions: bool = False, mgys_after: int = 
             key="failed-legacy-study-imports",
             table=[{"accession": accession} for accession in failed_study_accessions],
             description=f"{len(failed_study_accessions)} studies failed to be imported from legacy EMG DB.",
+        )
+        raise RuntimeError(
+            f"Failed to import {len(failed_study_accessions)} legacy studies: "
+            + ", ".join(failed_study_accessions)
         )
