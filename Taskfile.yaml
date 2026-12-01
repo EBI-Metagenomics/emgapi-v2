@@ -62,6 +62,21 @@ tasks:
     requires:
       vars: [TICKET, EMG_RT__TOKEN]
 
+  import-rt-helper:
+    desc: >-
+      Import the RT Helper extension's export (Settings → Export tracked tickets).
+      E.g. `task import-rt-helper FILE=~/Downloads/rt-helper-export-2026-12-01.json`;
+      add `SYNC_RT=1 EMG_RT__TOKEN=<token>` to also read each ticket from RT.
+    cmds:
+      # The file goes in on standard input, so it can live outside the repo.
+      - >-
+        docker compose run -T -e EMG_RT__TOKEN app python manage.py import_rt_helper_export -
+        {{if .SYNC_RT}}--sync-rt{{end}} < {{.FILE}}
+    env:
+      EMG_RT__TOKEN: '{{.EMG_RT__TOKEN}}'
+    requires:
+      vars: [FILE]
+
   sbatch:
     desc: "Dispatch a slurm job to the mini slurm cluster. E.g. task sbatch -- --wait -t 0:00:30 --mem=10M --wrap=\"echo 'hello world'\" -o hello-world.out"
     cmds:
