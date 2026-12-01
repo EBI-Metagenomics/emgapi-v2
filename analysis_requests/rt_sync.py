@@ -113,7 +113,7 @@ class RestRTSource:
             )
 
             client = client or rt_client
-            queue = queue or rt_config.rt_requests_queue
+            queue = queue or rt_config.analysis_requests_queue
         self.client = client
         self.queue = queue
 

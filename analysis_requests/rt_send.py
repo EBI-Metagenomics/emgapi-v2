@@ -105,7 +105,7 @@ def send(
         if resync is None:
             from analysis_requests.rt_sync import RestRTSource, sync_ticket
 
-            queue = settings.EMG_CONFIG.rt.rt_requests_queue
+            queue = settings.EMG_CONFIG.rt.analysis_requests_queue
             sync_ticket(RestRTSource(client=client, queue=queue), ticket)
         else:
             resync(request)

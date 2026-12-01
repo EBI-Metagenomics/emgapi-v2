@@ -475,6 +475,9 @@ class DarwinCoreArchiveConfig(BaseModel):
 
 class RequestTrackerConfig(BaseModel):
     rt_requests_queue: str = Field("emg_queue")
+    # Queue the analysis-requests RT sync reads (read-only); separate from rt_requests_queue, where the web
+    # request form creates tickets.
+    analysis_requests_queue: str = Field("metagenomics-help")
     url: AnyHttpUrl = Field("https://helpdesk.ebi.ac.uk/REST/2.0/")
     token: str = Field(None)
 
