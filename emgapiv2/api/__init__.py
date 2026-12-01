@@ -4,6 +4,9 @@ from ninja_extra import NinjaExtraAPI
 
 # Avoid circular imports between analyses and genomes apps' schemas by resolving forward references here
 from analyses.schemas import Biome, MGnifyAnalysisDownloadFile  # noqa
+from analysis_requests.api import (
+    AnalysisRequestController,  # staff-only, hidden from the docs
+)
 from emgapiv2.api.schema_utils import ApiSections, OpenApiKeywords
 from genomes.schemas import (
     GenomeCatalogueDetail,
@@ -164,3 +167,4 @@ api.register_controllers(BranchwaterController)
 
 # Private data auth token provider (Webin JWTs)
 api.register_controllers(WebinJwtController)
+api.register_controllers(AnalysisRequestController)
