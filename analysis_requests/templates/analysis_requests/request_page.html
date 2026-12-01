@@ -89,25 +89,25 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
           {% endif %}
           {% if ena.error %}<div class="rq-note" style="margin:0;padding:8px 12px">{{ ena.error }}{% if ena.sections %} The results below are from the last time ENA answered.{% endif %}</div>{% endif %}
           {% for s in ena.sections %}
-            {% if ena.several_types %}<div class="rq-sect" style="margin-top:4px">{{ s.type }}</div>{% endif %}
+            <div class="rq-ena-type" x-data="{ open: false }">
+            {% if ena.several_types %}<div class="rq-sect" style="margin:4px 0 8px">{{ s.type }}</div>{% endif %}
             <div class="rq-verdict">
               <span class="rq-vicon {{ s.verdict }}">{% if s.verdict == "ok" %}✓{% elif s.verdict == "warn" %}!{% else %}✕{% endif %}</span>
               <div style="flex:1;min-width:0"><div style="font-weight:600;font-size:14px">{{ s.title }}</div><div class="rq-small rq-muted">{{ s.summary }}</div></div>
+              {% if s.ok_items %}<button type="button" class="rq-link-btn" x-on:click="open = !open" x-text="open ? 'Hide checks' : 'Show checks'">Show checks</button>{% endif %}
             </div>
             {% if s.problems %}
               <ul class="rq-checks">
                 {% for i in s.problems %}<li class="{{ i.level }}"><span class="rq-lv {{ i.level }}">{{ i.mark }}</span><div><b>{{ i.name }}</b> {% if i.fact %}<span class="rq-muted">{{ i.fact }}</span>{% endif %}<div>{{ i.text }}</div></div></li>{% endfor %}
               </ul>
             {% endif %}
-            {% if s.other_types %}<div class="rq-note info" style="margin:0;padding:8px 12px">This study also has data for {{ s.other_types|join:", " }}: add that analysis type with Edit.</div>{% endif %}
             {% if s.ok_items %}
-              <details class="rq-showchecks">
-                <summary>Show checks</summary>
-                <ul class="rq-checks">
-                  {% for i in s.ok_items %}<li><span class="rq-lv {{ i.level }}">{{ i.mark }}</span><div><b>{{ i.name }}</b> <span class="rq-muted">{% if i.fact %}{{ i.fact }}{% else %}{{ i.text }}{% endif %}</span>{% if i.fact and i.text != i.fact %}<div>{{ i.text }}</div>{% endif %}</div></li>{% endfor %}
-                </ul>
-              </details>
+              <ul class="rq-checks" x-show="open" x-cloak>
+                {% for i in s.ok_items %}<li><span class="rq-lv {{ i.level }}">{{ i.mark }}</span><div><b>{{ i.name }}</b> <span class="rq-muted">{% if i.fact %}{{ i.fact }}{% else %}{{ i.text }}{% endif %}</span>{% if i.fact and i.text != i.fact %}<div>{{ i.text }}</div>{% endif %}</div></li>{% endfor %}
+              </ul>
             {% endif %}
+            {% if s.other_types %}<div class="rq-note info" style="margin:8px 0 0;padding:8px 12px">This study also has data for {{ s.other_types|join:", " }}: add that analysis type with Edit.</div>{% endif %}
+            </div>
           {% empty %}
             {% if ena.auto_run %}
               <div class="rq-muted" id="rq-ena-auto" data-url="{{ ena.run_url }}">Checking the study in ENA…</div>
