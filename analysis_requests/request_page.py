@@ -126,10 +126,35 @@ def ena_card(request: AnalysisRequest, analyses) -> dict:
         "run_url": reverse(
             "admin:analysis_requests_analysisrequest_run_ena_checks", args=[request.pk]
         ),
+        "privacy_fix": privacy_fix(request),
         "waiting": request.blocked_on == AnalysisRequest.BlockedOn.ENA,
         "waiting_since": request.blocked_since,
         "waiting_url": reverse(
             "admin:analysis_requests_analysisrequest_waiting_for_ena", args=[request.pk]
+        ),
+    }
+
+
+def privacy_fix(request: AnalysisRequest) -> Optional[dict]:
+    """
+    When the last ENA check found the study public but the request says private (or the other way round): what to
+    suggest. The curator applies it with one click; nothing changes on its own, and RT is not touched.
+    """
+    if request.ena_access not in (
+        AnalysisRequest.ENAAccess.PUBLIC,
+        AnalysisRequest.ENAAccess.PRIVATE,
+    ):
+        return None
+    in_ena = request.ena_access  # "public" | "private"
+    requested = "private" if request.is_private else "public"
+    if in_ena == requested:
+        return None
+    return {
+        "requested": requested,
+        "in_ena": in_ena,
+        "label": f"Change to {in_ena}",
+        "url": reverse(
+            "admin:analysis_requests_analysisrequest_set_privacy", args=[request.pk]
         ),
     }
 

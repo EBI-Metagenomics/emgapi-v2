@@ -110,6 +110,15 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
             <div class="rq-muted">{% if accession %}Not checked yet. Use ↻ Run checks to check the study in ENA.{% else %}No study accession to check.{% endif %}</div>
           {% endfor %}
           {% if ena.checked_at %}<div class="rq-small rq-muted">Checked {{ ena.checked_at|timesince }} ago</div>{% endif %}
+          {% if ena.privacy_fix %}
+            <div class="rq-note" style="margin:0;padding:8px 12px">
+              <span style="flex:1">The request says <b>{{ ena.privacy_fix.requested }}</b>, but the study is <b>{{ ena.privacy_fix.in_ena }}</b> in ENA.</span>
+              <form method="post" action="{{ ena.privacy_fix.url }}" style="margin:0">{% csrf_token %}
+                <input type="hidden" name="privacy" value="{{ ena.privacy_fix.in_ena }}">
+                <button type="submit" class="rq-btn">{{ ena.privacy_fix.label }}</button>
+              </form>
+            </div>
+          {% endif %}
           {% if ena.waiting %}<div class="rq-note" style="margin:0;padding:8px 12px">Waiting for ENA{% if ena.waiting_since %} since {{ ena.waiting_since|date:"j M Y" }}{% endif %}. Ends by itself once no ENA check fails.</div>{% endif %}
           <div class="rq-row">
             {% if ena_email_url %}<a class="rq-btn" href="{{ ena_email_url }}" title="Opens your mail client with a draft to the ENA helpdesk (study details only)">Draft email to ENA</a>{% endif %}

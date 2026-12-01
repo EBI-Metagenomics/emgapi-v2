@@ -488,3 +488,59 @@ def test_mark_and_stop_waiting_for_ena(admin_client):
     admin_client.post(url, {"waiting": "0"})
     req.refresh_from_db()
     assert req.blocked_on == AnalysisRequest.BlockedOn.REQUESTER
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "is_private, ena_access, expected",
+    [
+        (True, "public", "Change to public"),
+        (False, "private", "Change to private"),
+        (True, "private", None),
+        (False, "public", None),
+        (True, "not_found", None),
+        (True, "", None),  # not checked yet
+    ],
+)
+def test_privacy_suggestion_after_ena_checks(
+    admin_client, is_private, ena_access, expected
+):
+    req = AnalysisRequest.objects.create(
+        rt_ticket_id=900801,
+        study_accession="PRJEB1",
+        is_private=is_private,
+        ena_access=ena_access,
+    )
+    page = admin_client.get(
+        reverse("admin:analysis_requests_analysisrequest_page", args=[req.pk])
+    ).content.decode()
+    if expected:
+        assert expected in page and "but the study is" in page
+    else:
+        assert "Change to p" not in page
+
+
+@pytest.mark.django_db
+def test_change_privacy_in_one_click(admin_client):
+    req = AnalysisRequest.objects.create(
+        rt_ticket_id=900802,
+        study_accession="PRJEB1",
+        is_private=True,
+        ena_access="public",
+        requester_name="A",
+    )
+    req.requested_analyses.create(analysis_type="amplicon")
+    url = reverse("admin:analysis_requests_analysisrequest_set_privacy", args=[req.pk])
+    assert admin_client.get(url).status_code == 405  # POST only
+
+    page = admin_client.post(url, {"privacy": "public"}, follow=True).content.decode()
+    req.refresh_from_db()
+    assert req.is_private is False
+    assert "The request is now public." in page and "Change to public" not in page
+    assert (
+        "tpl: 'confirm-public-amplicon'" in page
+    )  # the suggested email follows the new privacy
+
+    admin_client.post(url, {"privacy": "secret"})  # anything else is ignored
+    req.refresh_from_db()
+    assert req.is_private is False

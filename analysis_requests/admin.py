@@ -224,6 +224,11 @@ class AnalysisRequestAdmin(ModelAdmin):
                 name="analysis_requests_analysisrequest_page",
             ),
             path(
+                "<int:pk>/set-privacy/",
+                view(require_POST(self.set_privacy)),
+                name="analysis_requests_analysisrequest_set_privacy",
+            ),
+            path(
                 "<int:pk>/waiting-for-ena/",
                 view(require_POST(self.waiting_for_ena)),
                 name="analysis_requests_analysisrequest_waiting_for_ena",
@@ -331,6 +336,20 @@ class AnalysisRequestAdmin(ModelAdmin):
         return redirect(
             reverse("admin:analysis_requests_analysisrequest_page", args=[pk])
             + "#conversation"
+        )
+
+    def set_privacy(self, request, pk):
+        """Sets the request public or private (the ENA card's suggestion). RT is not changed."""
+        analysis_request = get_object_or_404(AnalysisRequest, pk=pk)
+        privacy = request.POST.get("privacy")
+        if privacy in ("public", "private"):
+            analysis_request.is_private = privacy == "private"
+            analysis_request.save(update_fields=["is_private", "updated_at"])
+            self.message_user(
+                request, f"The request is now {privacy}.", messages.SUCCESS
+            )
+        return redirect(
+            reverse("admin:analysis_requests_analysisrequest_page", args=[pk]) + "#ena"
         )
 
     def waiting_for_ena(self, request, pk):
