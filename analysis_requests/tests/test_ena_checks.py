@@ -255,8 +255,13 @@ def test_fetch_uses_dcc_login_only_for_private_studies():
             return [{"study_accession": "PRJEB1"}] if auth else []
         return [run()] if self.data_portals[0].value == "metagenome" else []
 
+    def fake_search(params, auth):
+        calls.append((params["result"], params["dataPortal"], auth is not None))
+        return []
+
     with (
         patch("analysis_requests.ena_checks._portal_search", fake_get),
+        patch("analysis_requests.ena_checks._search", fake_search),
         patch("workflows.ena_utils.ena_auth.dcc_auth", object()),
     ):
         data = fetch_ena_data("PRJEB1")
@@ -400,62 +405,86 @@ def test_fetch_looks_samples_up_in_chunks_of_100():
     runs = [run(sample_accession=f"SAMEA{n}") for n in range(150)]
 
     def fake_get(self, auth=None, raise_on_empty=True):
-        kind = self.result.value
-        if kind == "study":
+        if self.result.value == "study":
             return [{"study_accession": "PRJEB1"}]
-        if kind == "read_run":
-            return runs if self.data_portals[0].value == "metagenome" else []
-        if kind == "sample":
-            asked = str(self.query).count("sample_accession=")
-            queries.append((asked, self.data_portals[0].value))
-            return [
-                {"sample_accession": "SAMEA1", "secondary_sample_accession": "ERS1"}
-            ]
-        return []
+        return runs if self.data_portals[0].value == "metagenome" else []
 
-    with patch("analysis_requests.ena_checks._portal_search", fake_get):
+    def fake_search(params, auth):
+        queries.append(
+            (params["query"].count("sample_accession="), params["dataPortal"])
+        )
+        return [{"sample_accession": "SAMEA1", "secondary_sample_accession": "ERS1"}]
+
+    with (
+        patch("analysis_requests.ena_checks._portal_search", fake_get),
+        patch("analysis_requests.ena_checks._search", fake_search),
+    ):
         data = fetch_ena_data("PRJEB1")
 
-    assert queries == [
-        (100, "ena"),
+    assert sorted(queries) == [
         (50, "ena"),
-    ]  # public study: ENA portal, 100 samples per query
+        (100, "ena"),
+    ]  # public study: ENA portal, 100 per query
     assert data.samples_found == ["ERS1", "SAMEA1"]
 
 
-def test_portal_search_retries_once_after_a_timeout(monkeypatch):
+def test_sample_queries_are_flat():
+    """ENA rejects emgapi's nested OR queries for 50+ accessions; a flat list works."""
+    from analysis_requests.ena_checks import sample_search_params
+    from workflows.ena_utils.abstract import ENAPortalDataPortal
+
+    params = sample_search_params(
+        ["SAMEA1", "SAMEA2", "SAMEA3"], ENAPortalDataPortal.METAGENOME
+    )
+    assert (
+        params["query"]
+        == "sample_accession=SAMEA1 OR sample_accession=SAMEA2 OR sample_accession=SAMEA3"
+    )
+    assert (params["result"], params["dataPortal"], params["limit"]) == (
+        "sample",
+        "metagenome",
+        0,
+    )
+
+
+def test_search_retries_once_after_a_timeout_and_reports_non_json(monkeypatch):
     import httpx
 
     from analysis_requests import ena_checks
-    from workflows.ena_utils.abstract import ENAPortalDataPortal, ENAPortalResultType
-    from workflows.ena_utils.requestors import ENAAPIRequest
-    from workflows.ena_utils.study import ENAStudyFields, ENAStudyQuery
 
     calls = []
 
     class Response:
         status_code = 200
-        text = '[{"study_accession": "PRJEB1"}]'
+
+        def __init__(self, text):
+            self.text = text
 
         def json(self):
-            return [{"study_accession": "PRJEB1"}]
+            import json
 
-    def fake_get(url, params, auth, timeout):
-        calls.append((params["dataPortal"], timeout))
-        if len(calls) == 1:
-            raise httpx.ReadTimeout("slow")
-        return Response()
+            return json.loads(self.text)
 
-    monkeypatch.setattr(httpx, "get", fake_get)
-    request = ENAAPIRequest(
-        result=ENAPortalResultType.STUDY,
-        query=ENAStudyQuery(study_accession="PRJEB1"),
-        fields=[ENAStudyFields.STUDY_ACCESSION],
-        limit=10,
-        data_portals=[ENAPortalDataPortal.ENA],
-    )
-    assert ena_checks._portal_search(request, None) == [{"study_accession": "PRJEB1"}]
+    answers = [httpx.ReadTimeout("slow"), Response('[{"study_accession": "PRJEB1"}]')]
+
+    def fake_post(url, data, auth, timeout):
+        calls.append((data["dataPortal"], timeout))
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    assert ena_checks._search({"dataPortal": "ena"}, None) == [
+        {"study_accession": "PRJEB1"}
+    ]
     assert calls == [("ena", 120), ("ena", 120)]
+
+    answers.append(
+        Response('[\n{"message":"Query: {\\"bool\\": …')
+    )  # what ENA sent for a too-deep query
+    with pytest.raises(ena_checks.ENAAccessException, match="answered with an error"):
+        ena_checks._search({"dataPortal": "ena"}, None)
 
 
 def test_timeout_message():

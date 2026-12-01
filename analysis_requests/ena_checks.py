@@ -20,11 +20,9 @@ If emgapi's import rules change, change these too.
 from __future__ import annotations
 
 import logging
-import operator
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
-from functools import reduce
 from typing import Callable, Optional
 
 import httpx
@@ -50,7 +48,7 @@ from workflows.ena_utils.ena_policies import (
 )
 from workflows.ena_utils.read_run import ENAReadRunFields, ENAReadRunQuery
 from workflows.ena_utils.requestors import ENAAccessException, ENAAPIRequest
-from workflows.ena_utils.sample import ENASampleFields, ENASampleQuery
+from workflows.ena_utils.sample import ENASampleFields
 from workflows.ena_utils.study import ENAStudyFields, ENAStudyQuery
 
 logger = logging.getLogger(__name__)
@@ -783,18 +781,16 @@ ENA_TIMEOUT_SECONDS = 120
 ENA_PARALLEL_REQUESTS = 4
 
 
-def _portal_search(request: ENAAPIRequest, auth) -> list[dict]:
+def _search(params: dict, auth) -> list[dict]:
     """
-    One ENA Portal API search, as ENAAPIRequest.get does for a single portal but with a long timeout and one retry
-    after a timeout (ENAAPIRequest.get uses httpx's 5 s default).
+    One ENA Portal API search (POST, so long queries fit), with a long timeout and one retry after a timeout
+    (emgapi's ENAAPIRequest.get uses httpx's 5 s default). ENA's error answers are not always valid JSON.
     """
-    params = request.model_dump(by_alias=True)
-    params["dataPortal"] = request.data_portals[0].value
     for attempt in (1, 2):
         try:
-            response = httpx.get(
+            response = httpx.post(
                 str(EMG_CONFIG.ena.portal_search_api),
-                params=params,
+                data=params,
                 auth=auth,
                 timeout=ENA_TIMEOUT_SECONDS,
             )
@@ -804,10 +800,20 @@ def _portal_search(request: ENAAPIRequest, auth) -> list[dict]:
                 raise
     if httpx.codes.is_error(response.status_code):
         raise ENAAccessException(f"HTTP {response.status_code}")
-    data = response.json() if response.text.strip() else []
+    try:
+        data = response.json() if response.text.strip() else []
+    except ValueError:  # e.g. '[{"message":"Query: …' for a query ENA rejects
+        raise ENAAccessException("ENA answered with an error instead of results")
     if isinstance(data, dict) and "message" in data:
         raise ENAAccessException(data["message"])
     return data or []
+
+
+def _portal_search(request: ENAAPIRequest, auth) -> list[dict]:
+    """A search described by emgapi's ENAAPIRequest, for one portal."""
+    params = request.model_dump(by_alias=True)
+    params["dataPortal"] = request.data_portals[0].value
+    return _search(params, auth)
 
 
 def _get(result, query, fields, portal, auth, limit=None) -> list[dict]:
@@ -818,6 +824,21 @@ def _get(result, query, fields, portal, auth, limit=None) -> list[dict]:
 
 
 SAMPLES_PER_QUERY = 100
+
+
+def sample_search_params(samples: list[str], portal: ENAPortalDataPortal) -> dict:
+    """
+    One flat "a OR b OR …" query. emgapi's query classes nest every OR one level deeper, and ENA rejects such deep
+    queries for 50 or more accessions (with an answer that is not even valid JSON).
+    """
+    return {
+        "result": ENAPortalResultType.SAMPLE.value,
+        "query": " OR ".join(f"sample_accession={a}" for a in samples),
+        "fields": f"{ENASampleFields.SAMPLE_ACCESSION.value},{ENASampleFields.SECONDARY_SAMPLE_ACCESSION.value}",
+        "dataPortal": portal.value,
+        "format": "json",
+        "limit": 0,
+    }
 
 
 def _indexed_samples(data: ENAData, auth) -> list[str]:
@@ -835,16 +856,9 @@ def _indexed_samples(data: ENAData, auth) -> list[str]:
     )
     # Private records below the study are only visible in the Metagenome portal.
     portal = ENAPortalDataPortal.METAGENOME if auth else ENAPortalDataPortal.ENA
-    fields = [
-        ENASampleFields.SAMPLE_ACCESSION,
-        ENASampleFields.SECONDARY_SAMPLE_ACCESSION,
-    ]
 
     def lookup(chunk: list[str]) -> list[dict]:
-        query = reduce(
-            operator.or_, [ENASampleQuery(sample_accession=a) for a in chunk]
-        )
-        return _get(ENAPortalResultType.SAMPLE, query, fields, portal, auth, limit=0)
+        return _search(sample_search_params(chunk, portal), auth)
 
     chunks = [
         wanted[i : i + SAMPLES_PER_QUERY]
