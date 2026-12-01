@@ -152,6 +152,17 @@ def request_forms(history: Iterable[Transaction]) -> list[TicketForm]:
     return [f for f in forms if f.form.recognised]
 
 
+def choose_form(forms: Sequence[TicketForm], ticket_id: int) -> RequestForm:
+    """
+    The request described by the ticket: the form of the ticket itself (the one others were merged into, if any).
+    Only when that ticket has no form are the merged tickets' forms combined.
+    """
+    own = [f for f in forms if f.ticket_id == ticket_id]
+    if own:
+        return own[-1].form
+    return combine_forms(forms) if forms else RequestForm()
+
+
 def combine_forms(forms: Sequence[TicketForm]) -> RequestForm:
     """
     One form from several: each field from the newest form that has it (the type from the newest form whose
@@ -230,7 +241,7 @@ def parse_ticket(
 ) -> ParsedTicket:
     """The request described by a ticket: its form(s), with the subject line as fallback."""
     forms = request_forms(history)
-    form = combine_forms(forms) if forms else RequestForm()
+    form = choose_form(forms, ticket_id)
     subj = subject or ""
 
     # "… request: PRJEB1", else any study accession in the subject ("Re: … Study ERP108804 (MGYS…)").

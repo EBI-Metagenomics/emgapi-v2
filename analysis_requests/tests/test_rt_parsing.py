@@ -278,3 +278,17 @@ def test_html_to_text():
         "Mail x@example.org · https://example.org"
     )
     assert html_to_text("") == ""
+
+
+def test_merged_tickets_keep_the_surviving_tickets_form():
+    hist = [
+        tx(1, "Create", form("PRJEB1", "Amplicon", "older ticket")),
+        tx(3, "Create", form("PRJEB3", "Assembly+Analysis", "surviving ticket")),
+        tx(
+            2, "Create", form("PRJEB2", "Raw reads metagenomic", "newest merged ticket")
+        ),
+    ]
+    t = parse_ticket(3, "Analysis request", hist)  # #1 and #2 were merged into #3
+    assert (t.accession, t.type, t.notes) == ("PRJEB3", "assembly", "surviving ticket")
+    # The forms disagree: still flagged.
+    assert any("disagree" in w for w in t.warnings)
