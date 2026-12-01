@@ -155,7 +155,7 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
             {% endfor %}
           </select>
         </div>
-        <div class="rq-to rq-muted" x-show="tab === 'reply'">To <span style="color:var(--rq-text)">{{ req.requester_name|default:"the requester" }}{% if req.requester_email %} &lt;{{ req.requester_email }}&gt;{% endif %}</span> · RT emails the ticket's requestors</div>
+        <div class="rq-to rq-muted" x-show="tab === 'reply'">To <span style="color:var(--rq-text)">{{ req.requester_name|default:"the requester" }}{% if req.requester_email %} &lt;{{ req.requester_email }}&gt;{% endif %}</span></div>
         <div class="rq-hl-wrap" x-show="tab === 'reply'">
           <div class="rq-hl-layer" aria-hidden="true" x-ref="layer" x-html="marked()"></div>
           <textarea class="rq-textarea rq-hl-input" name="text" x-model="reply" :disabled="tab !== 'reply'" rows="12"
