@@ -314,11 +314,12 @@ def test_run_ena_checks_saves_results_links_study_and_ends_wait_for_ena():
     )
     assert request.blocked_on is None
     ena_study.refresh_from_db()
-    assert ena_study.title == "Fake" and "ERP1" in ena_study.additional_accessions
+    assert ena_study.title == "Old title"  # linked, but never changed by the checks
+    assert "ERP1" not in ena_study.additional_accessions
 
 
 @pytest.mark.django_db
-def test_run_ena_checks_keeps_wait_while_checks_fail_and_creates_new_ena_study():
+def test_run_ena_checks_keeps_wait_while_checks_fail_and_creates_no_records():
     request = AnalysisRequest.objects.create(rt_ticket_id=2, study_accession="PRJEB1")
     request.requested_analyses.create(analysis_type="amplicon")
     request.mark_blocked(AnalysisRequest.BlockedOn.ENA)
@@ -330,9 +331,29 @@ def test_run_ena_checks_keeps_wait_while_checks_fail_and_creates_new_ena_study()
     request.refresh_from_db()
     assert request.blocked_on == AnalysisRequest.BlockedOn.ENA
     assert (
-        request.ena_study.accession == "PRJEB1"
-    )  # created, as get_study_from_ena would
-    assert request.study is None
+        request.ena_study is None and request.study is None
+    )  # no record yet: the flows create them
+    assert not ENAStudy.objects.exists()
+
+
+@pytest.mark.django_db
+def test_existing_ena_study_found_by_secondary_accession():
+    ena_study = ENAStudy.objects.create(
+        accession="PRJEB1", additional_accessions=["ERP1"], title="Fake"
+    )
+    request = AnalysisRequest.objects.create(rt_ticket_id=5, study_accession="ERP1")
+    request.requested_analyses.create(analysis_type="raw_reads")
+    data = study_data([run()])
+    data.study_rows = [
+        {
+            "study_accession": "",
+            "secondary_study_accession": "ERP1",
+            "study_title": "Fake",
+        }
+    ]
+    run_ena_checks(request, fetch=lambda acc, with_assemblies: data)
+    request.refresh_from_db()
+    assert request.ena_study == ena_study
 
 
 @pytest.mark.django_db

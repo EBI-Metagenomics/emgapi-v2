@@ -7,8 +7,9 @@ what emgapi-v2's import does). Three parts:
 - Pure rules (`evaluate` and helpers): ENA rows in, check items out. Unit-tested without network.
 - `fetch_ena_data`: the ENA Portal API calls, through `workflows.ena_utils` (`ENAAPIRequest`, the DCC login from
   config for private studies). Only study accessions are sent to ENA, never requester data.
-- `run_ena_checks`: fetches, evaluates for each analysis type of a request, saves the results, links the ENA study,
-  and ends a "waiting for ENA" once nothing fails any more.
+- `run_ena_checks`: fetches, evaluates for each analysis type of a request, saves the results on the request, links
+  the ENA and MGnify study records if they already exist, and ends a "waiting for ENA" once nothing fails any more.
+  It never creates or changes ENA or MGnify records: the flows do that.
 
 The import rules mirror `workflows.ena_utils.ena_api_requests.get_study_readruns_from_ena`, `check_reads_fastq` and
 `analyses.models.Run.set_experiment_type_by_metadata`. Those need a Prefect run or save to the database, so they
@@ -29,6 +30,7 @@ from typing import Callable, Optional
 import httpx
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 import ena.models
@@ -959,24 +961,24 @@ def fetch_ena_data(accession: str, with_assemblies: bool = False) -> ENAData:
 # --- Saving ------------------------------------------------------------------------------------
 
 
-def _save_ena_study(data: ENAData) -> Optional[ena.models.Study]:
-    """Creates or updates the ENA study, as `get_study_from_ena` does."""
+def _existing_ena_study(data: ENAData) -> Optional[ena.models.Study]:
+    """
+    The ENA study record for the study ENA returned, if one already exists (the flows create them). Read-only:
+    the checks never create or change ENA or MGnify records.
+    """
     if not data.access:
         return None
     row = data.study_rows[0]
-    secondaries = extract_all_accessions(row.get("secondary_study_accession") or "")
-    primary = row.get("study_accession") or (secondaries[0] if secondaries else None)
-    if not primary:
-        return None
-    study, _ = ena.models.Study.objects.update_or_create_by_accession(
-        accession=primary,
-        defaults={
-            "title": row.get("study_title") or "",
-            "additional_accessions": secondaries,
-            "is_private": data.access == "private",
-        },
+    accessions = [row.get("study_accession")] + extract_all_accessions(
+        row.get("secondary_study_accession") or ""
     )
-    return study
+    for accession in filter(None, accessions):
+        found = ena.models.Study.objects.filter(
+            Q(accession=accession) | Q(additional_accessions__contains=[accession])
+        ).first()
+        if found:
+            return found
+    return None
 
 
 def run_ena_checks(
@@ -984,7 +986,8 @@ def run_ena_checks(
 ) -> dict[str, CheckResult]:
     """
     Checks the request's study for each of its analysis types and saves the results on each RequestedAnalysis.
-    Also links the ENA study (and the MGnify study, if it exists) and ends a "waiting for ENA" when nothing fails.
+    Also links the ENA and MGnify study records if they already exist (read-only: they are created by the flows) and
+    ends a "waiting for ENA" when nothing fails.
     """
     accession = request.study_accession or (
         request.ena_study.accession if request.ena_study_id else ""
@@ -1009,7 +1012,7 @@ def run_ena_checks(
                 a.save(update_fields=["ena_checks", "ena_checked_at", "updated_at"])
 
             request.ena_access = data.access or AnalysisRequest.ENAAccess.NOT_FOUND
-            ena_study = _save_ena_study(data)
+            ena_study = _existing_ena_study(data)
             if ena_study:
                 request.ena_study = ena_study
                 if not request.study_id:
