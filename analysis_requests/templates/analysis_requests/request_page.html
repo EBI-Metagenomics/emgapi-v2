@@ -148,7 +148,7 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
           <button type="button" class="rq-tab" :class="tab === 'reply' && 'on'" x-on:click="tab = 'reply'">Reply to requester</button>
           <button type="button" class="rq-tab" :class="tab === 'comment' && 'on'" x-on:click="tab = 'comment'">Internal comment</button>
           <span style="flex:1"></span>
-          <select class="rq-select" x-show="tab === 'reply'" x-model="tpl" x-on:change="pick()" aria-label="Template">
+          <select class="rq-select rq-caret bg-none" x-show="tab === 'reply'" x-model="tpl" x-on:change="pick()" aria-label="Template">
             <option value="">No template</option>
             {% for group, items in composer.groups.items %}
               <optgroup label="{{ group }}">{% for t in items %}<option value="{{ t.id }}">Template: {{ t.label }}{% if t.id == composer.suggested %} (suggested){% endif %}</option>{% endfor %}</optgroup>

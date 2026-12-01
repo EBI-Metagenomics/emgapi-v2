@@ -59,6 +59,7 @@
   .rq-tab.on { color:var(--rq-text); font-weight:600; border-bottom-color:#fd8c73; }
   .rq-select, .rq-textarea { border:1px solid var(--rq-border); border-radius:6px; background:var(--rq-panel); color:var(--rq-text); font-size:13px; }
   .rq-select { padding:2px 6px; font-size:12px; }
+  select.rq-select.rq-caret { padding-right:26px; background-position:right 6px center; }
   .rq-textarea { width:100%; min-height:140px; padding:10px 12px; border:0; border-radius:0; resize:vertical; font-family:inherit; }
   .rq-to { padding:6px 12px; font-size:13px; border-bottom:1px solid var(--rq-border); }
   .rq-foot { display:flex; align-items:center; gap:12px; padding:8px 12px; border-top:1px solid var(--rq-border); background:var(--rq-subtle); flex-wrap:wrap; }
@@ -103,4 +104,8 @@
   .dark mark.rq-hl-filled { background:#388bfd33; } .dark mark.rq-hl-missing { background:#bb800933; }
   .rq-check { display:inline-flex; align-items:center; gap:6px; line-height:16px; cursor:pointer; }
   .rq-check input { margin:0; width:14px; height:14px; flex-shrink:0; }
+  /* Dropdowns (class rq-caret, plus bg-none to drop Unfold's arrow): as wide as the chosen option, arrow just after the text. */
+  select.rq-caret { appearance:none; -webkit-appearance:none; field-sizing:content; cursor:pointer;
+                     padding-right:28px; background-repeat:no-repeat; background-position:right 8px center; background-size:16px;
+                     background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'><path fill='%2359636e' d='M4.4 6.2a.75.75 0 0 1 1.06 0L8 8.74l2.54-2.54a.75.75 0 1 1 1.06 1.06L8.53 10.3a.75.75 0 0 1-1.06 0L4.4 7.26a.75.75 0 0 1 0-1.06z'/></svg>"); }
 </style>

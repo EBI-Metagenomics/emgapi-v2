@@ -12,10 +12,6 @@ next step. The ticket number opens the request page (nothing runs from the list)
   .rq-head h1 { font-size:26px; font-weight:600; margin:0; flex:1; }
   .rq-filter { border:1px solid var(--rq-border); border-radius:6px; background:var(--rq-subtle); color:var(--rq-text);
                font-size:14px; font-weight:500; padding:5px 10px; max-width:230px; }
-  /* Dropdowns: as wide as the chosen option, with the arrow just after the text (not the browser's own arrow). */
-  select.rq-filter { appearance:none; -webkit-appearance:none; field-sizing:content; cursor:pointer;
-                     padding-right:28px; background-repeat:no-repeat; background-position:right 8px center; background-size:16px;
-                     background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'><path fill='%2359636e' d='M4.4 6.2a.75.75 0 0 1 1.06 0L8 8.74l2.54-2.54a.75.75 0 1 1 1.06 1.06L8.53 10.3a.75.75 0 0 1-1.06 0L4.4 7.26a.75.75 0 0 1 0-1.06z'/></svg>"); }
   .rq-sub { color:var(--rq-muted); margin-bottom:16px; }
   .rq-table { width:100%; border-collapse:collapse; background:var(--rq-panel); }
   .rq-tablebox { border:1px solid var(--rq-border); border-radius:6px; overflow-x:auto; }
@@ -41,16 +37,16 @@ next step. The ticket number opens the request page (nothing runs from the list)
 <div class="rq">
   <form method="get" class="rq-head">
     <h1>Requests</h1>
-    <select name="owner" class="rq-filter bg-none" onchange="this.form.submit()" aria-label="Owner">
+    <select name="owner" class="rq-filter rq-caret bg-none" onchange="this.form.submit()" aria-label="Owner">
       {% if filters.me %}<option value="me" {% if filters.owner == "me" %}selected{% endif %}>Owner: me</option>{% endif %}
       <option value="all" {% if filters.owner == "all" %}selected{% endif %}>Owner: all</option>
       {% for o in filters.owners %}{% if o != filters.me %}<option value="{{ o }}" {% if filters.owner == o %}selected{% endif %}>Owner: {{ o }}</option>{% endif %}{% endfor %}
     </select>
-    <select name="type" class="rq-filter bg-none" onchange="this.form.submit()" aria-label="Type">
+    <select name="type" class="rq-filter rq-caret bg-none" onchange="this.form.submit()" aria-label="Type">
       <option value="all">Type: all</option>
       {% for value, label in type_choices %}<option value="{{ value }}" {% if filters.type == value %}selected{% endif %}>Type: {{ label }}</option>{% endfor %}
     </select>
-    <select name="privacy" class="rq-filter bg-none" onchange="this.form.submit()" aria-label="Privacy">
+    <select name="privacy" class="rq-filter rq-caret bg-none" onchange="this.form.submit()" aria-label="Privacy">
       <option value="all">Privacy: all</option>
       <option value="public" {% if filters.privacy == "public" %}selected{% endif %}>Privacy: public</option>
       <option value="private" {% if filters.privacy == "private" %}selected{% endif %}>Privacy: private</option>
