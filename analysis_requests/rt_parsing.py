@@ -7,6 +7,8 @@ Pure functions over plain values (no database, no network), so they can be teste
 
 from __future__ import annotations
 
+import html
+import html.parser
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -354,3 +356,72 @@ def email_times(
         elif kind == "to_requester":
             last_staff = max(filter(None, [last_staff, t.created]))
     return EmailTimes(last_requester, last_staff)
+
+
+class _HTMLText(html.parser.HTMLParser):
+    BLOCKS = {
+        "p",
+        "div",
+        "br",
+        "li",
+        "tr",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "blockquote",
+        "pre",
+        "ul",
+        "ol",
+        "table",
+    }
+    SKIP = {"style", "script", "head", "title"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.links: list[Optional[str]] = []
+        self.skipping = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self.skipping += 1
+        elif tag == "br":
+            self.parts.append("\n")
+        elif tag in self.BLOCKS:
+            self.parts.append("\n\n" if tag == "p" else "\n")
+        if tag == "li":
+            self.parts.append("- ")
+        if tag == "a":
+            self.links.append(dict(attrs).get("href"))
+            self.link_start = len(self.parts)
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP:
+            self.skipping = max(0, self.skipping - 1)
+        elif tag == "a" and self.links:
+            href = self.links.pop()
+            label = "".join(
+                self.parts[getattr(self, "link_start", len(self.parts)) :]
+            ).strip()
+            if href and not href.startswith("mailto:") and href not in label:
+                self.parts.append(f" ({href})")
+        elif tag in self.BLOCKS and tag not in (
+            "br",
+            "li",
+        ):  # a list item's new line comes from the next <li>
+            self.parts.append("\n\n" if tag == "p" else "\n")
+
+    def handle_data(self, data):
+        if not self.skipping:
+            self.parts.append(re.sub(r"\s+", " ", data))
+
+
+def html_to_text(markup: Optional[str]) -> str:
+    """Readable plain text from an HTML email or comment (RT's editor sends some messages as HTML only)."""
+    parser = _HTMLText()
+    parser.feed(markup or "")
+    parser.close()
+    text = "".join(parser.parts).replace("\xa0", " ")
+    text = re.sub(r"[ \t]*\n[ \t]*", "\n", text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()

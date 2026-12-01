@@ -35,6 +35,7 @@ from analysis_requests.rt_parsing import (
     ParsedTicket,
     Transaction,
     email_times,
+    html_to_text,
     merged_ticket_ids,
     message_kind,
     parse_ticket,
@@ -144,20 +145,31 @@ class RestRTSource:
         return out
 
     def _text(self, transaction_id: int) -> str:
-        """The plain-text part of a transaction's message."""
+        """The message text: the plain-text part, else the HTML part converted to text."""
+        parts = {}
         for att in self._paged(
             f"transaction/{transaction_id}/attachments",
             {"fields": "ContentType,Content"},
         ):
-            if str(att.get("ContentType", "")).startswith("text/plain") and att.get(
-                "Content"
+            content_type = str(att.get("ContentType", "")).split(";")[0].strip().lower()
+            if (
+                content_type in ("text/plain", "text/html")
+                and att.get("Content")
+                and content_type not in parts
             ):
                 try:
-                    text = base64.b64decode(att["Content"]).decode("utf-8", "replace")
+                    parts[content_type] = base64.b64decode(att["Content"]).decode(
+                        "utf-8", "replace"
+                    )
                 except ValueError:
-                    text = str(att["Content"])
-                return text.replace("\x00", "")  # PostgreSQL text cannot hold NUL bytes
-        return ""
+                    parts[content_type] = str(att["Content"])
+        if "text/plain" in parts:
+            text = parts["text/plain"]
+        elif "text/html" in parts:
+            text = html_to_text(parts["text/html"])
+        else:
+            text = ""
+        return text.replace("\x00", "")  # PostgreSQL text cannot hold NUL bytes
 
     def _paged(self, selector: str, params: dict) -> Iterator[dict]:
         page = 1

@@ -260,3 +260,21 @@ def test_message_kind():
     )
     assert message_kind(tx(1, "Comment", creator="curator"), people) == "comment"
     assert message_kind(tx(1, "Status", creator="curator"), people) is None
+
+
+def test_html_to_text():
+    from analysis_requests.rt_parsing import html_to_text
+
+    markup = (
+        "<style>p{color:red}</style><p>Dear A.&nbsp;Researcher,</p>"
+        '<p>Started: <a href="https://prefect.example.org/runs/flow-run/1">assemble_study</a><br>Line two</p>'
+        '<ul><li>one</li><li>two</li></ul><p>Mail <a href="mailto:x@example.org">x@example.org</a> · '
+        '<a href="https://example.org">https://example.org</a></p>'
+    )
+    assert html_to_text(markup) == (
+        "Dear A. Researcher,\n\n"
+        "Started: assemble_study (https://prefect.example.org/runs/flow-run/1)\nLine two\n\n"
+        "- one\n- two\n\n"
+        "Mail x@example.org · https://example.org"
+    )
+    assert html_to_text("") == ""
