@@ -599,3 +599,25 @@ def test_ago_shows_only_the_largest_unit():
     assert ago(now - timedelta(days=70)) == "2\xa0months ago"
     assert ago(now - timedelta(hours=3, minutes=5)) == "3\xa0hours ago"
     assert ago(None) == ""
+
+
+@pytest.mark.django_db
+def test_ena_card_says_when_ena_could_not_be_read(admin_client):
+    from django.utils import timezone
+
+    req = AnalysisRequest.objects.create(
+        rt_ticket_id=901101,
+        study_accession="PRJEB1",
+        ena_checked_at=timezone.now(),
+        ena_error="ENA did not answer in time (it is sometimes slow). Use ↻ to try again.",
+    )
+    req.requested_analyses.create(
+        analysis_type="amplicon",
+        ena_checks={"verdict": "ok", "items": [], "eligible": 3, "total": 3},
+    )
+    page = admin_client.get(
+        reverse("admin:analysis_requests_analysisrequest_page", args=[req.pk])
+    ).content.decode()
+    assert "ENA did not answer in time" in page
+    assert "The results below are from the last time ENA answered." in page
+    assert "All checks passed" in page

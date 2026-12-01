@@ -21,10 +21,12 @@ from __future__ import annotations
 import logging
 import operator
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from functools import reduce
 from typing import Callable, Optional
 
+import httpx
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -45,7 +47,7 @@ from workflows.ena_utils.ena_policies import (
     ENALibrarySourcePolicy,
 )
 from workflows.ena_utils.read_run import ENAReadRunFields, ENAReadRunQuery
-from workflows.ena_utils.requestors import ENAAPIRequest
+from workflows.ena_utils.requestors import ENAAccessException, ENAAPIRequest
 from workflows.ena_utils.sample import ENASampleFields, ENASampleQuery
 from workflows.ena_utils.study import ENAStudyFields, ENAStudyQuery
 
@@ -774,11 +776,43 @@ def _study_query(accession: str):
     )
 
 
+# ENA's portal can take well over the HTTP client's default 5 s (run lists: 10–25 s seen).
+ENA_TIMEOUT_SECONDS = 120
+ENA_PARALLEL_REQUESTS = 4
+
+
+def _portal_search(request: ENAAPIRequest, auth) -> list[dict]:
+    """
+    One ENA Portal API search, as ENAAPIRequest.get does for a single portal but with a long timeout and one retry
+    after a timeout (ENAAPIRequest.get uses httpx's 5 s default).
+    """
+    params = request.model_dump(by_alias=True)
+    params["dataPortal"] = request.data_portals[0].value
+    for attempt in (1, 2):
+        try:
+            response = httpx.get(
+                str(EMG_CONFIG.ena.portal_search_api),
+                params=params,
+                auth=auth,
+                timeout=ENA_TIMEOUT_SECONDS,
+            )
+            break
+        except httpx.TimeoutException:
+            if attempt == 2:
+                raise
+    if httpx.codes.is_error(response.status_code):
+        raise ENAAccessException(f"HTTP {response.status_code}")
+    data = response.json() if response.text.strip() else []
+    if isinstance(data, dict) and "message" in data:
+        raise ENAAccessException(data["message"])
+    return data or []
+
+
 def _get(result, query, fields, portal, auth, limit=None) -> list[dict]:
     request = ENAAPIRequest(
         result=result, query=query, fields=fields, limit=limit, data_portals=[portal]
     )
-    return request.get(auth=auth, raise_on_empty=False) or []
+    return _portal_search(request, auth)
 
 
 SAMPLES_PER_QUERY = 100
@@ -799,31 +833,35 @@ def _indexed_samples(data: ENAData, auth) -> list[str]:
     )
     # Private records below the study are only visible in the Metagenome portal.
     portal = ENAPortalDataPortal.METAGENOME if auth else ENAPortalDataPortal.ENA
-    found: set[str] = set()
-    for i in range(0, len(wanted), SAMPLES_PER_QUERY):
-        chunk = wanted[i : i + SAMPLES_PER_QUERY]
+    fields = [
+        ENASampleFields.SAMPLE_ACCESSION,
+        ENASampleFields.SECONDARY_SAMPLE_ACCESSION,
+    ]
+
+    def lookup(chunk: list[str]) -> list[dict]:
         query = reduce(
             operator.or_, [ENASampleQuery(sample_accession=a) for a in chunk]
         )
-        for row in _get(
-            ENAPortalResultType.SAMPLE,
-            query,
-            [
-                ENASampleFields.SAMPLE_ACCESSION,
-                ENASampleFields.SECONDARY_SAMPLE_ACCESSION,
-            ],
-            portal,
-            auth,
-            limit=0,
-        ):
-            found.update(
-                a
-                for a in (
-                    row.get("sample_accession"),
-                    row.get("secondary_sample_accession"),
+        return _get(ENAPortalResultType.SAMPLE, query, fields, portal, auth, limit=0)
+
+    chunks = [
+        wanted[i : i + SAMPLES_PER_QUERY]
+        for i in range(0, len(wanted), SAMPLES_PER_QUERY)
+    ]
+    found: set[str] = set()
+    with ThreadPoolExecutor(
+        max_workers=ENA_PARALLEL_REQUESTS
+    ) as pool:  # a few at a time
+        for rows in pool.map(lookup, chunks):
+            for row in rows:
+                found.update(
+                    a
+                    for a in (
+                        row.get("sample_accession"),
+                        row.get("secondary_sample_accession"),
+                    )
+                    if a
                 )
-                if a
-            )
     return sorted(found)
 
 
@@ -869,15 +907,22 @@ def fetch_ena_data(accession: str, with_assemblies: bool = False) -> ENAData:
         run_query = ENAReadRunQuery(study_accession=accession) | ENAReadRunQuery(
             secondary_study_accession=accession
         )
-        for portal in (ENAPortalDataPortal.METAGENOME, ENAPortalDataPortal.ENA):
-            data.runs_by_portal[portal] = _get(
-                ENAPortalResultType.READ_RUN,
-                run_query,
-                RUN_FIELDS,
-                portal,
-                auth,
-                limit=EMG_CONFIG.ena.portal_max_readruns_to_fetch,
+        portals = (ENAPortalDataPortal.METAGENOME, ENAPortalDataPortal.ENA)
+        with ThreadPoolExecutor(
+            max_workers=len(portals)
+        ) as pool:  # both portals at once
+            run_lists = pool.map(
+                lambda portal: _get(
+                    ENAPortalResultType.READ_RUN,
+                    run_query,
+                    RUN_FIELDS,
+                    portal,
+                    auth,
+                    limit=EMG_CONFIG.ena.portal_max_readruns_to_fetch,
+                ),
+                portals,
             )
+            data.runs_by_portal = dict(zip(portals, run_lists))
 
         data.samples_found = _indexed_samples(data, auth)
 
@@ -902,7 +947,12 @@ def fetch_ena_data(accession: str, with_assemblies: bool = False) -> ENAData:
         Exception
     ) as e:  # noqa: BLE001 - shown on the request instead of failing the sync
         logger.warning(f"ENA checks for {accession} failed: {type(e).__name__}")
-        data.error = f"Could not read ENA ({type(e).__name__}). Try again later."
+        if isinstance(e, httpx.TimeoutException):
+            data.error = (
+                "ENA did not answer in time (it is sometimes slow). Use ↻ to try again."
+            )
+        else:
+            data.error = f"Could not read ENA ({type(e).__name__}). Use ↻ to try again."
     return data
 
 
@@ -950,12 +1000,14 @@ def run_ena_checks(
     results = {a.analysis_type: evaluate(data, a.analysis_type) for a in analyses}
 
     with transaction.atomic():
-        for a in analyses:
-            a.ena_checks = results[a.analysis_type].as_json()
-            a.ena_checked_at = now
-            a.save(update_fields=["ena_checks", "ena_checked_at", "updated_at"])
-
+        # ENA could not be read: keep the previous results (if any) and say what happened.
+        request.ena_error = data.error or ""
         if not data.error:
+            for a in analyses:
+                a.ena_checks = results[a.analysis_type].as_json()
+                a.ena_checked_at = now
+                a.save(update_fields=["ena_checks", "ena_checked_at", "updated_at"])
+
             request.ena_access = data.access or AnalysisRequest.ENAAccess.NOT_FOUND
             ena_study = _save_ena_study(data)
             if ena_study:

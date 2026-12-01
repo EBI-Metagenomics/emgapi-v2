@@ -107,6 +107,11 @@ class AnalysisRequest(TimeStampedModel):
         help_text="How the study was found in ENA at the last check.",
     )
     ena_checked_at = models.DateTimeField(null=True, blank=True)
+    ena_error = models.CharField(
+        max_length=255,
+        blank=True,
+        help_text="Why the last ENA check could not read ENA, if it could not.",
+    )
 
     # --- Waiting on someone else (backlog item 4) ---
     blocked_on = models.CharField(

@@ -127,6 +127,7 @@ def ena_card(request: AnalysisRequest, analyses) -> dict:
         "sections": sections,
         "several_types": len(sections) > 1,
         "checked_at": request.ena_checked_at,
+        "error": request.ena_error,
         "study_title": request.ena_study.title if request.ena_study_id else "",
         "not_found": request.ena_access == AnalysisRequest.ENAAccess.NOT_FOUND,
         "run_url": reverse(

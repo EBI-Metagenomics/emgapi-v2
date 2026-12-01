@@ -87,6 +87,7 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
               {% if ena.study_title %}<div class="rq-muted">{{ ena.study_title }}</div>{% endif %}
             </div>
           {% endif %}
+          {% if ena.error %}<div class="rq-note" style="margin:0;padding:8px 12px">{{ ena.error }}{% if ena.sections %} The results below are from the last time ENA answered.{% endif %}</div>{% endif %}
           {% for s in ena.sections %}
             {% if ena.several_types %}<div class="rq-sect" style="margin-top:4px">{{ s.type }}</div>{% endif %}
             <div class="rq-verdict">
@@ -110,6 +111,7 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
           {% empty %}
             {% if ena.auto_run %}
               <div class="rq-muted" id="rq-ena-auto" data-url="{{ ena.run_url }}">Checking the study in ENA…</div>
+            {% elif ena.error %}
             {% else %}
               <div class="rq-muted">{% if accession %}Not checked yet. Use ↻ Run checks to check the study in ENA.{% else %}No study accession to check.{% endif %}</div>
             {% endif %}

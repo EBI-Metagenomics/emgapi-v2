@@ -256,7 +256,7 @@ def test_fetch_uses_dcc_login_only_for_private_studies():
         return [run()] if self.data_portals[0].value == "metagenome" else []
 
     with (
-        patch("workflows.ena_utils.requestors.ENAAPIRequest.get", fake_get),
+        patch("analysis_requests.ena_checks._portal_search", fake_get),
         patch("workflows.ena_utils.ena_auth.dcc_auth", object()),
     ):
         data = fetch_ena_data("PRJEB1")
@@ -280,7 +280,7 @@ def test_fetch_errors_become_a_message():
     def broken(self, auth=None, raise_on_empty=True):
         raise ConnectionError("network down")
 
-    with patch("workflows.ena_utils.requestors.ENAAPIRequest.get", broken):
+    with patch("analysis_requests.ena_checks._portal_search", broken):
         data = fetch_ena_data("PRJEB1")
     assert data.error.startswith("Could not read ENA (ConnectionError)")
 
@@ -392,7 +392,7 @@ def test_fetch_looks_samples_up_in_chunks_of_100():
             ]
         return []
 
-    with patch("workflows.ena_utils.requestors.ENAAPIRequest.get", fake_get):
+    with patch("analysis_requests.ena_checks._portal_search", fake_get):
         data = fetch_ena_data("PRJEB1")
 
     assert queries == [
@@ -400,3 +400,89 @@ def test_fetch_looks_samples_up_in_chunks_of_100():
         (50, "ena"),
     ]  # public study: ENA portal, 100 samples per query
     assert data.samples_found == ["ERS1", "SAMEA1"]
+
+
+def test_portal_search_retries_once_after_a_timeout(monkeypatch):
+    import httpx
+
+    from analysis_requests import ena_checks
+    from workflows.ena_utils.abstract import ENAPortalDataPortal, ENAPortalResultType
+    from workflows.ena_utils.requestors import ENAAPIRequest
+    from workflows.ena_utils.study import ENAStudyFields, ENAStudyQuery
+
+    calls = []
+
+    class Response:
+        status_code = 200
+        text = '[{"study_accession": "PRJEB1"}]'
+
+        def json(self):
+            return [{"study_accession": "PRJEB1"}]
+
+    def fake_get(url, params, auth, timeout):
+        calls.append((params["dataPortal"], timeout))
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("slow")
+        return Response()
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    request = ENAAPIRequest(
+        result=ENAPortalResultType.STUDY,
+        query=ENAStudyQuery(study_accession="PRJEB1"),
+        fields=[ENAStudyFields.STUDY_ACCESSION],
+        limit=10,
+        data_portals=[ENAPortalDataPortal.ENA],
+    )
+    assert ena_checks._portal_search(request, None) == [{"study_accession": "PRJEB1"}]
+    assert calls == [("ena", 120), ("ena", 120)]
+
+
+def test_timeout_message():
+    import httpx
+
+    def slow(self, auth=None, raise_on_empty=True):
+        raise httpx.ReadTimeout("slow")
+
+    with patch("analysis_requests.ena_checks._portal_search", slow):
+        data = fetch_ena_data("PRJEB1")
+    assert data.error.startswith("ENA did not answer in time")
+
+
+@pytest.mark.django_db
+def test_failed_attempt_keeps_previous_results():
+    request = AnalysisRequest.objects.create(rt_ticket_id=4, study_accession="PRJEB1")
+    amplicon = request.requested_analyses.create(analysis_type="amplicon")
+    run_ena_checks(
+        request,
+        fetch=lambda acc, with_assemblies: study_data(
+            [run(library_strategy="AMPLICON")]
+        ),
+    )
+    amplicon.refresh_from_db()
+    before = amplicon.ena_checks
+    assert before["verdict"] == "ok"
+
+    run_ena_checks(
+        request,
+        fetch=lambda acc, with_assemblies: ENAData(
+            acc, error="ENA did not answer in time."
+        ),
+    )
+    amplicon.refresh_from_db()
+    request.refresh_from_db()
+    assert (
+        amplicon.ena_checks == before
+    )  # not replaced by "Checks failed · 0 of 0 runs"
+    assert (
+        request.ena_error == "ENA did not answer in time."
+        and request.ena_checked_at is not None
+    )
+
+    run_ena_checks(
+        request,
+        fetch=lambda acc, with_assemblies: study_data(
+            [run(library_strategy="AMPLICON")]
+        ),
+    )
+    request.refresh_from_db()
+    assert request.ena_error == ""
