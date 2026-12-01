@@ -46,17 +46,17 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
 
           <dl class="rq-kv">
             <dt>Study</dt>
-            <dd>{% if accession %}<a href="{{ ena_url }}" target="_blank" rel="noopener">{{ accession }}</a>{% for s in secondary_accessions %} <span class="rq-muted">({{ s }})</span>{% endfor %}{% else %}<span class="rq-muted">not given</span>{% endif %}<a class="rq-edit" href="{{ edit_url }}" title="Edit" x-on:click.prevent="editOpen = true">✎</a></dd>
+            <dd>{% if accession %}<a href="{{ ena_url }}" target="_blank" rel="noopener">{{ accession }}</a>{% for s in secondary_accessions %} <span class="rq-muted">({{ s }})</span>{% endfor %}{% else %}<span class="rq-muted">not given</span>{% endif %}</dd>
             <dt>Type</dt>
-            <dd>{{ types }}<a class="rq-edit" href="{{ edit_url }}" title="Edit" x-on:click.prevent="editOpen = true">✎</a></dd>
+            <dd>{{ types }}</dd>
             <dt>Privacy</dt>
-            <dd>{% if req.is_private %}private{% else %}public{% endif %}<a class="rq-edit" href="{{ edit_url }}" title="Edit" x-on:click.prevent="editOpen = true">✎</a></dd>
+            <dd>{% if req.is_private %}private{% else %}public{% endif %}</dd>
             <dt>Requester</dt>
-            <dd>{{ req.requester_name|default:"—" }}<a class="rq-edit" href="{{ edit_url }}" title="Edit" x-on:click.prevent="editOpen = true">✎</a></dd>
+            <dd>{{ req.requester_name|default:"—" }}</dd>
             <dt>Email</dt>
-            <dd>{{ req.requester_email|default:"—" }}<a class="rq-edit" href="{{ edit_url }}" title="Edit" x-on:click.prevent="editOpen = true">✎</a></dd>
+            <dd>{{ req.requester_email|default:"—" }}</dd>
             <dt>Webin</dt>
-            <dd>{{ req.webin_submitter|default:"—" }}<a class="rq-edit" href="{{ edit_url }}" title="Edit" x-on:click.prevent="editOpen = true">✎</a></dd>
+            <dd>{{ req.webin_submitter|default:"—" }}</dd>
             {% if req.rt_merged_ticket_ids %}
               <dt>Merged</dt>
               <dd>{% for t in req.rt_merged_ticket_ids %}#{{ t }}{% if not forloop.last %}, {% endif %}{% endfor %}</dd>
