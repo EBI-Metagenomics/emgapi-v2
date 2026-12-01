@@ -16,17 +16,22 @@ class Command(BaseCommand):
             action="append",
             help="Sync only this ticket (repeatable). Creates the request even if it was not found by the queue search.",
         )
+        parser.add_argument(
+            "--full",
+            action="store_true",
+            help="Read every open ticket again, also those unchanged in RT since the last sync.",
+        )
 
-    def handle(self, *args, ticket=None, **options):
+    def handle(self, *args, ticket=None, full=False, **options):
         source = RestRTSource()
         if ticket:
             for ticket_id in ticket:
                 request, outcome = sync_ticket(source, ticket_id)
                 self.stdout.write(f"#{ticket_id}: {outcome}")
             return
-        result = sync_queue(source)
+        result = sync_queue(source, full=full)
         self.stdout.write(
-            f"{len(result.created)} created, {len(result.updated)} updated, "
+            f"{len(result.created)} created, {len(result.updated)} updated, {len(result.unchanged)} unchanged, "
             f"{len(result.skipped)} not analysis requests, {len(result.failed)} failed"
         )
         if result.failed:

@@ -56,10 +56,12 @@ class RTTicket:
     status: str = ""
     owner: str = ""
     requestors: list[str] = field(default_factory=list)
+    last_updated: Optional[datetime] = None
 
 
 class RTSource(Protocol):
-    def open_ticket_ids(self) -> list[int]: ...
+    def open_tickets(self) -> list[tuple[int, Optional[datetime]]]:
+        """(ticket number, RT LastUpdated) of every open ticket in the queue."""
 
     def ticket(self, ticket_id: int) -> RTTicket: ...
 
@@ -117,12 +119,12 @@ class RestRTSource:
         self.client = client
         self.queue = queue
 
-    def open_ticket_ids(self) -> list[int]:
+    def open_tickets(self) -> list[tuple[int, Optional[datetime]]]:
         query = " OR ".join(f"Status='{s}'" for s in OPEN_STATUSES)
         found = self.client.search(
-            queue=self.queue, raw_query=query, query_format=["Subject"]
+            queue=self.queue, raw_query=query, query_format=["LastUpdated"]
         )
-        return [int(t["id"]) for t in found]
+        return [(int(t["id"]), _datetime(t.get("LastUpdated"))) for t in found]
 
     def ticket(self, ticket_id: int) -> RTTicket:
         t = self.client.get_ticket(ticket_id)
@@ -134,6 +136,7 @@ class RestRTSource:
             requestors=[
                 _name(r) for r in t.get("Requestor") or t.get("Requestors") or []
             ],
+            last_updated=_datetime(t.get("LastUpdated")),
         )
 
     def history(self, ticket_id: int) -> list[Transaction]:
@@ -238,6 +241,9 @@ class SyncResult:
     updated: list[int] = field(default_factory=list)
     skipped: list[int] = field(default_factory=list)  # not an analysis request
     failed: list[int] = field(default_factory=list)
+    unchanged: list[int] = field(
+        default_factory=list
+    )  # not read again: no change in RT since the last sync
 
 
 def is_analysis_request(parsed: ParsedTicket) -> bool:
@@ -329,6 +335,7 @@ def sync_ticket(
         request.rt_status = ticket.status
         request.rt_owner = ticket.owner
         request.rt_synced_at = timezone.now()
+        request.rt_last_updated = ticket.last_updated
         request.rt_parse_warnings = parsed.warnings
 
         _fill(request, "study_accession", parsed.accession)
@@ -356,11 +363,34 @@ def sync_ticket(
     return request, "created" if is_new else "updated"
 
 
-def sync_queue(source: Optional[RTSource] = None) -> SyncResult:
-    """Syncs every open ticket in the requests queue. One failing ticket does not stop the others."""
+# Tickets that are not analysis requests have no AnalysisRequest to remember when they were read:
+# their RT LastUpdated is kept here, so unchanged ones are not read again either.
+SKIPPED_TICKETS_ENTRY = "analysis_requests.rt_sync.skipped_tickets"
+
+
+def sync_queue(source: Optional[RTSource] = None, full: bool = False) -> SyncResult:
+    """
+    Syncs the open tickets of the requests queue. Tickets whose RT "last updated" time has not changed since they
+    were last read are skipped, unless `full`. One failing ticket does not stop the others.
+    """
+    from kvstore.models import KeyValueStore
+
     source = source or RestRTSource()
     result = SyncResult()
-    for ticket_id in source.open_ticket_ids():
+    tickets = source.open_tickets()
+    known = dict(
+        AnalysisRequest.objects.filter(
+            rt_ticket_id__in=[t for t, _ in tickets]
+        ).values_list("rt_ticket_id", "rt_last_updated")
+    )
+    stored = KeyValueStore.objects.filter(pk=SKIPPED_TICKETS_ENTRY).first()
+    not_requests: dict[str, str] = dict(stored.value) if stored else {}
+
+    for ticket_id, last_updated in tickets:
+        seen = known.get(ticket_id) or _datetime(not_requests.get(str(ticket_id)))
+        if not full and last_updated and seen == last_updated:
+            result.unchanged.append(ticket_id)
+            continue
         try:
             _, outcome = sync_ticket(source, ticket_id)
         except (
@@ -372,8 +402,16 @@ def sync_queue(source: Optional[RTSource] = None) -> SyncResult:
             result.failed.append(ticket_id)
             continue
         getattr(result, outcome).append(ticket_id)
+        if outcome == "skipped" and last_updated:
+            not_requests[str(ticket_id)] = last_updated.isoformat()
+
+    open_ids = {str(t) for t, _ in tickets}
+    KeyValueStore.objects.update_or_create(
+        pk=SKIPPED_TICKETS_ENTRY,
+        defaults={"value": {t: at for t, at in not_requests.items() if t in open_ids}},
+    )
     logger.info(
         f"RT sync: {len(result.created)} created, {len(result.updated)} updated, "
-        f"{len(result.skipped)} not requests, {len(result.failed)} failed"
+        f"{len(result.unchanged)} unchanged, {len(result.skipped)} not requests, {len(result.failed)} failed"
     )
     return result

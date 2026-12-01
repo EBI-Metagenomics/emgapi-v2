@@ -240,7 +240,8 @@ def test_sync_rt_queue_button(admin_client, monkeypatch, settings):
     )
     page = admin_client.post(url, follow=True).content.decode()
     assert (
-        "RT synced: 1 new, 2 updated, 0 not analysis requests, 1 failed (#4)." in page
+        "RT synced: 1 new, 2 updated, 0 unchanged, 0 not analysis requests, 1 failed (#4)."
+        in page
     )
 
 

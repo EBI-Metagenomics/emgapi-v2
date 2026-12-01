@@ -46,9 +46,11 @@ class FakeRT:
         )
         self.histories[ticket_id] = history
 
-    def open_ticket_ids(self):
+    def open_tickets(self):
         return [
-            i for i, t in self.tickets.items() if t.status in ("new", "open", "stalled")
+            (i, t.last_updated)
+            for i, t in self.tickets.items()
+            if t.status in ("new", "open", "stalled")
         ]
 
     def ticket(self, ticket_id):
@@ -271,7 +273,10 @@ class FakeClient:
 
     def search(self, queue, raw_query, query_format):
         assert queue == "emg_queue" and "Status='open'" in raw_query
-        return iter([{"id": "873732"}, {"id": "873733"}])
+        assert query_format == ["LastUpdated"]
+        return iter(
+            [{"id": "873732", "LastUpdated": "2026-11-30T09:00:00Z"}, {"id": "873733"}]
+        )
 
 
 def b64(text):
@@ -314,7 +319,7 @@ def test_rest_source_reads_tickets_history_and_message_text():
     }
     source = RestRTSource(client=FakeClient(pages), queue="emg_queue")
 
-    assert source.open_ticket_ids() == [873732, 873733]
+    assert source.open_tickets() == [(873732, T0), (873733, None)]
     ticket = source.ticket(862854)
     assert (ticket.id, ticket.owner, ticket.requestors) == (
         873732,
@@ -492,3 +497,39 @@ def test_message_texts_come_from_one_bulk_request_per_ticket():
     assert client.session.calls[0][3] == [
         {"field": "Filename", "operator": "IS", "value": ""}
     ]  # bodies only
+
+
+@pytest.mark.django_db
+def test_queue_sync_skips_tickets_unchanged_in_rt():
+    from analysis_requests.rt_sync import SKIPPED_TICKETS_ENTRY
+    from kvstore.models import KeyValueStore
+
+    rt = FakeRT()
+    rt.add(1, "Analysis request: PRJEB1", [create(1, form("PRJEB1"))])
+    rt.add(
+        2, "Question about my data", [create(2, "Hello, how do I download my results?")]
+    )
+    for t in rt.tickets.values():
+        t.last_updated = T0
+    first = sync_queue(rt)
+    assert (first.created, first.skipped, first.unchanged) == ([1], [2], [])
+
+    second = sync_queue(rt)  # nothing changed in RT: neither ticket is read again
+    assert (second.created, second.updated, second.skipped, second.unchanged) == (
+        [],
+        [],
+        [],
+        [1, 2],
+    )
+
+    rt.tickets[1].last_updated = T0 + timedelta(hours=1)  # a new email on the request
+    third = sync_queue(rt)
+    assert (third.updated, third.unchanged) == ([1], [2])
+    assert AnalysisRequest.objects.get(
+        rt_ticket_id=1
+    ).rt_last_updated == T0 + timedelta(hours=1)
+
+    assert sync_queue(rt, full=True).unchanged == []
+    del rt.tickets[2]  # closed: forgotten
+    sync_queue(rt)
+    assert KeyValueStore.objects.get(pk=SKIPPED_TICKETS_ENTRY).value == {}

@@ -265,6 +265,7 @@ class AnalysisRequestAdmin(ModelAdmin):
             self.message_user(
                 request,
                 f"RT synced: {len(result.created)} new, {len(result.updated)} updated, "
+                f"{len(result.unchanged)} unchanged, "
                 f"{len(result.skipped)} not analysis requests, {len(result.failed)} failed"
                 + (f" ({failed})" if failed else "")
                 + ".",

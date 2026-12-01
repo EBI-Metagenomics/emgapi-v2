@@ -57,6 +57,11 @@ class AnalysisRequest(TimeStampedModel):
     )
     rt_owner = models.CharField(max_length=100, blank=True)
     rt_synced_at = models.DateTimeField(null=True, blank=True)
+    rt_last_updated = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="RT's last update time at the last sync; unchanged tickets are skipped.",
+    )
     rt_parse_warnings = ArrayField(
         models.TextField(),
         default=list,
