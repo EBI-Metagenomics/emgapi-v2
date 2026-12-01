@@ -16,7 +16,7 @@ from typing import Optional
 from django.conf import settings
 from django.urls import reverse
 
-from analysis_requests.models import AnalysisRequest, RequestMessage
+from analysis_requests.models import AnalysisRequest, RequestedAnalysis, RequestMessage
 from analysis_requests.next_action import ActionKind, ListGroup, NextAction
 from analysis_requests.rt_parsing import FORM_LABELS, parse_request_form, strip_quoted
 
@@ -54,6 +54,77 @@ def format_request_form(text: str) -> str:
         r";[ \t]*(Public|Private)[ \t]*\n", r"\n\1\n", text
     )  # privacy on its own line
     return text.strip()
+
+
+VERDICT_TITLES = {
+    "ok": "All checks passed",
+    "warn": "Some checks raised warnings",
+    "fail": "Checks failed",
+}
+LEVEL_MARKS = {"ok": "✓", "info": "i", "warn": "!", "fail": "✕"}
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def ena_card(request: AnalysisRequest, analyses) -> dict:
+    """The ENA checks card: one section per analysis type, problems first, successful checks folded."""
+    sections = []
+    for a in analyses:
+        checks = a.ena_checks
+        if not checks:
+            continue
+        items = [
+            dict(i, mark=LEVEL_MARKS.get(i["level"], ""))
+            for i in checks.get("items", [])
+        ]
+        problems = [i for i in items if i["level"] in ("warn", "fail")]
+        ok_items = [i for i in items if i["level"] not in ("warn", "fail")]
+        fails = sum(1 for i in problems if i["level"] == "fail")
+        warns = len(problems) - fails
+        counts = [_plural(fails, "failure")] if fails else []
+        counts += [_plural(warns, "warning")] if warns else []
+        counts += [
+            f"{len(ok_items)} successful check{'' if len(ok_items) == 1 else 's'}"
+        ]
+        noun = (
+            "assemblies"
+            if a.analysis_type == RequestedAnalysis.AnalysisType.ASSEMBLY_ANALYSIS
+            else "runs"
+        )
+        verb = (
+            "assembled"
+            if a.analysis_type == RequestedAnalysis.AnalysisType.ASSEMBLY
+            else "analysed"
+        )
+        usage = f"{checks.get('eligible', 0)} of {checks.get('total', 0)} {noun} will be {verb}"
+        other = [
+            RequestedAnalysis.AnalysisType(t).label
+            for t in checks.get("other_types") or []
+        ]
+        sections.append(
+            {
+                "type": a.get_analysis_type_display(),
+                "verdict": checks.get("verdict", "fail"),
+                "title": VERDICT_TITLES.get(checks.get("verdict"), "Checks failed"),
+                "summary": f"{', '.join(counts)} · {usage}",
+                "problems": problems,
+                "ok_items": ok_items,
+                "other_types": other,
+                "suggest": checks.get("suggest") or {},
+            }
+        )
+    return {
+        "sections": sections,
+        "several_types": len(sections) > 1,
+        "checked_at": request.ena_checked_at,
+        "study_title": request.ena_study.title if request.ena_study_id else "",
+        "not_found": request.ena_access == AnalysisRequest.ENAAccess.NOT_FOUND,
+        "run_url": reverse(
+            "admin:analysis_requests_analysisrequest_run_ena_checks", args=[request.pk]
+        ),
+    }
 
 
 @dataclass
@@ -121,8 +192,10 @@ def page_context(request: AnalysisRequest) -> dict:
     if action.kind == ActionKind.BLOCKED and request.blocked_note:
         detail = request.blocked_note
 
-    messages = [_message(m, request) for m in request.messages.all()]
-    opened = min((m.sent_at for m in messages if m.sent_at), default=request.created_at)
+    conversation = [_message(m, request) for m in request.messages.all()]
+    opened = min(
+        (m.sent_at for m in conversation if m.sent_at), default=request.created_at
+    )
     chip_label, chip_class = GROUP_CHIPS[action.list_group]
     accession = request.study_accession or (
         request.ena_study.accession if request.ena_study_id else ""
@@ -142,13 +215,14 @@ def page_context(request: AnalysisRequest) -> dict:
         "secondary_accessions": (
             request.ena_study.additional_accessions if request.ena_study_id else []
         ),
+        "ena": ena_card(request, analyses),
         "mgnify_study": request.study,
         "mgnify_study_url": (
             reverse("admin:analyses_study_change", args=[request.study_id])
             if request.study_id
             else ""
         ),
-        "messages": messages,
+        "conversation": conversation,  # not "messages": that would hide Django's admin messages
         "edit_url": reverse(
             "admin:analysis_requests_analysisrequest_change", args=[request.pk]
         ),

@@ -266,7 +266,7 @@ def test_run_ena_checks_button_and_bulk_action(admin_client, monkeypatch):
     assert response.status_code == 200
     page = response.content.decode()
     assert "ENA checks for #900202 · PRJEB1: raw_reads: ok." in page
-    assert "Checks passed" in page  # results shown on the page
+    assert "All checks passed" in page  # results shown on the request page
 
     response = admin_client.post(
         reverse("admin:analysis_requests_analysisrequest_changelist"),
@@ -276,3 +276,63 @@ def test_run_ena_checks_button_and_bulk_action(admin_client, monkeypatch):
     assert (
         "ENA checks for #900202 · PRJEB1: raw_reads: ok." in response.content.decode()
     )
+
+
+@pytest.mark.django_db
+def test_ena_card_on_request_page_and_run_checks_button(admin_client, monkeypatch):
+    from analysis_requests import ena_checks
+    from analysis_requests.tests.test_ena_checks import run, study_data
+
+    runs = [run(library_strategy="AMPLICON"), run(), run(fastq_ftp="")]
+    monkeypatch.setattr(
+        ena_checks,
+        "fetch_ena_data",
+        lambda acc, with_assemblies=False: study_data(runs),
+    )
+    req = AnalysisRequest.objects.create(
+        rt_ticket_id=900301, study_accession="PRJEB1", rt_status="open"
+    )
+    req.requested_analyses.create(analysis_type="raw_reads")
+    page_url = reverse("admin:analysis_requests_analysisrequest_page", args=[req.pk])
+
+    before = admin_client.get(page_url).content.decode()
+    assert "ENA checks" in before and "Not checked yet" in before
+
+    run_url = reverse(
+        "admin:analysis_requests_analysisrequest_run_ena_checks", args=[req.pk]
+    )
+    assert admin_client.get(run_url).status_code == 405  # POST only
+    response = admin_client.post(run_url)
+    assert response.url.endswith("#ena")
+
+    page = admin_client.get(page_url).content.decode()
+    assert "Some checks raised warnings" in page
+    assert "1 of 3 runs will be analysed" in page
+    assert "Mixed study: 1 of 3 runs are AMPLICON" in page
+    assert "This study also has data for Amplicon analysis" in page
+    assert "Show checks" in page and "Checked" in page
+
+    changelist = admin_client.get(
+        reverse("admin:analysis_requests_analysisrequest_changelist")
+    ).content.decode()
+    assert f'{page_url}#ena">Run checks<' in changelist.replace("\n", "")
+
+
+@pytest.mark.django_db
+def test_request_page_shows_admin_messages(admin_client, monkeypatch):
+    """The conversation must not hide Django's messages (e.g. the result of Run checks)."""
+    from analysis_requests import ena_checks
+    from analysis_requests.tests.test_ena_checks import run, study_data
+
+    monkeypatch.setattr(
+        ena_checks,
+        "fetch_ena_data",
+        lambda acc, with_assemblies=False: study_data([run()]),
+    )
+    req = AnalysisRequest.objects.create(rt_ticket_id=900302, study_accession="PRJEB1")
+    req.requested_analyses.create(analysis_type="raw_reads")
+    run_url = reverse(
+        "admin:analysis_requests_analysisrequest_run_ena_checks", args=[req.pk]
+    )
+    page = admin_client.post(run_url, follow=True).content.decode()
+    assert "ENA checks for #900302 · PRJEB1: raw_reads: ok." in page

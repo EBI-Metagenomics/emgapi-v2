@@ -48,7 +48,7 @@ BUTTONS = {
     ActionKind.NEXT_STEP: ("Start", ""),
     ActionKind.FINALIZE: ("Start", ""),
     ActionKind.EMAIL_FINISHED: ("Write email", "conversation"),
-    ActionKind.NOT_STARTED: ("Open", ""),
+    ActionKind.NOT_STARTED: ("Run checks", "ena"),
     ActionKind.CHOOSE_TYPE: ("Choose type", "edit"),
 }
 

@@ -208,6 +208,11 @@ class AnalysisRequestAdmin(ModelAdmin):
                 name="analysis_requests_analysisrequest_sync_rt",
             ),
             path(
+                "<int:pk>/run-ena-checks/",
+                view(require_POST(self.run_ena_checks_from_page)),
+                name="analysis_requests_analysisrequest_run_ena_checks",
+            ),
+            path(
                 "<int:pk>/page/",
                 view(self.request_page),
                 name="analysis_requests_analysisrequest_page",
@@ -323,7 +328,16 @@ class AnalysisRequestAdmin(ModelAdmin):
         analysis_request = get_object_or_404(AnalysisRequest, pk=object_id)
         run_checks_with_message(self, request, analysis_request)
         return redirect(
-            reverse("admin:analysis_requests_analysisrequest_change", args=[object_id])
+            reverse("admin:analysis_requests_analysisrequest_page", args=[object_id])
+            + "#ena"
+        )
+
+    def run_ena_checks_from_page(self, request, pk):
+        """The ↻ button of the ENA checks card (read-only towards ENA)."""
+        analysis_request = get_object_or_404(AnalysisRequest, pk=pk)
+        run_checks_with_message(self, request, analysis_request)
+        return redirect(
+            reverse("admin:analysis_requests_analysisrequest_page", args=[pk]) + "#ena"
         )
 
 

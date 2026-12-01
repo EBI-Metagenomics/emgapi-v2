@@ -73,6 +73,47 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
         </div>
       </div>
 
+      <div class="rq-box" id="ena">
+        <div class="rq-bh">
+          <span>ENA checks</span>
+          <form method="post" action="{{ ena.run_url }}" style="margin:0">{% csrf_token %}
+            <button type="submit" class="rq-ghost" title="Check the study in ENA again (read-only)">↻{% if not ena.sections %} Run checks{% endif %}</button>
+          </form>
+        </div>
+        <div class="rq-bb" style="font-size:13px">
+          {% if accession %}
+            <div>
+              <div><a href="{{ ena_url }}" target="_blank" rel="noopener">{{ accession }}</a>{% for s in secondary_accessions %} <span class="rq-muted">({{ s }})</span>{% endfor %}</div>
+              {% if ena.study_title %}<div class="rq-muted">{{ ena.study_title }}</div>{% endif %}
+            </div>
+          {% endif %}
+          {% for s in ena.sections %}
+            {% if ena.several_types %}<div class="rq-sect" style="margin-top:4px">{{ s.type }}</div>{% endif %}
+            <div class="rq-verdict">
+              <span class="rq-vicon {{ s.verdict }}">{% if s.verdict == "ok" %}✓{% elif s.verdict == "warn" %}!{% else %}✕{% endif %}</span>
+              <div style="flex:1;min-width:0"><div style="font-weight:600;font-size:14px">{{ s.title }}</div><div class="rq-small rq-muted">{{ s.summary }}</div></div>
+            </div>
+            {% if s.problems %}
+              <ul class="rq-checks">
+                {% for i in s.problems %}<li class="{{ i.level }}"><span class="rq-lv {{ i.level }}">{{ i.mark }}</span><div><b>{{ i.name }}</b> {% if i.fact %}<span class="rq-muted">{{ i.fact }}</span>{% endif %}<div>{{ i.text }}</div></div></li>{% endfor %}
+              </ul>
+            {% endif %}
+            {% if s.other_types %}<div class="rq-note info" style="margin:0;padding:8px 12px">This study also has data for {{ s.other_types|join:", " }}: add that analysis type with Edit.</div>{% endif %}
+            {% if s.ok_items %}
+              <details class="rq-showchecks">
+                <summary>Show checks</summary>
+                <ul class="rq-checks">
+                  {% for i in s.ok_items %}<li><span class="rq-lv {{ i.level }}">{{ i.mark }}</span><div><b>{{ i.name }}</b> <span class="rq-muted">{% if i.fact %}{{ i.fact }}{% else %}{{ i.text }}{% endif %}</span>{% if i.fact and i.text != i.fact %}<div>{{ i.text }}</div>{% endif %}</div></li>{% endfor %}
+                </ul>
+              </details>
+            {% endif %}
+          {% empty %}
+            <div class="rq-muted">{% if accession %}Not checked yet. Use ↻ Run checks to check the study in ENA.{% else %}No study accession to check.{% endif %}</div>
+          {% endfor %}
+          {% if ena.checked_at %}<div class="rq-small rq-muted">Checked {{ ena.checked_at|timesince }} ago</div>{% endif %}
+        </div>
+      </div>
+
       <div class="rq-box">
         <div class="rq-bh"><span>MGnify</span></div>
         <div class="rq-bb" style="font-size:13px; gap:2px">
@@ -104,9 +145,9 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
         </div>
       </div>
 
-      <div class="rq-sect">CONVERSATION <span class="rq-chip rq-chip-gray">{{ messages|length }}</span><span style="flex:1"></span><span class="rq-small rq-normal" style="letter-spacing:0">newest first</span></div>
+      <div class="rq-sect">CONVERSATION <span class="rq-chip rq-chip-gray">{{ conversation|length }}</span><span style="flex:1"></span><span class="rq-small rq-normal" style="letter-spacing:0">newest first</span></div>
 
-      {% for m in messages %}
+      {% for m in conversation %}
         <div class="rq-msg">
           <div class="rq-mh {% if m.is_comment %}int{% endif %}">
             <span class="rq-av {% if m.is_ours %}ours{% endif %}">{{ m.initials }}</span>
