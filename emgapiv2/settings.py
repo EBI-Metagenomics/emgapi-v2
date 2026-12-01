@@ -104,6 +104,7 @@ INSTALLED_APPS = [
     "workflows",
     "genomes",
     "kvstore",
+    "analysis_requests",
 ]
 
 MIDDLEWARE = [
