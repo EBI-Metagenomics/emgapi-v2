@@ -411,3 +411,32 @@ def test_reply_box_suggests_a_filled_template_and_sends_on_post(
     monkeypatch.setattr(rt_send, "send", refuse)
     response = admin_client.post(send_url, {"kind": "comment", "text": ""}, follow=True)
     assert "Nothing to send: the text is empty." in response.content.decode()
+
+
+def test_ena_email_draft_has_study_details_only():
+    from urllib.parse import parse_qs, urlparse
+
+    from analysis_requests.request_page import ena_email_url
+
+    url = ena_email_url("PRJEB1", "ERP1", 900201)
+    parsed = urlparse(url)
+    assert (parsed.scheme, parsed.path) == ("mailto", "ena-brokers@ebi.ac.uk")
+    query = parse_qs(parsed.query)
+    assert query["subject"] == ["Query about study PRJEB1 / ERP1"]
+    assert "study PRJEB1 (ERP1) with MGnify" in query["body"][0]
+    assert "(Our ref: RT #900201)" in query["body"][0]
+
+
+@pytest.mark.django_db
+def test_request_page_has_ena_draft_and_no_edit_button(admin_client):
+    req = AnalysisRequest.objects.create(
+        rt_ticket_id=900601, study_accession="PRJEB1", requester_email="a@example.org"
+    )
+    page = admin_client.get(
+        reverse("admin:analysis_requests_analysisrequest_page", args=[req.pk])
+    ).content.decode()
+    assert "Draft email to ENA" in page and "mailto:ena-brokers@ebi.ac.uk" in page
+    assert "Edit request</a>" not in page
+    assert (
+        "a%40example.org" not in page.split("mailto:")[1].split('"')[0]
+    )  # no requester data in the draft

@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
+from urllib.parse import quote
 
 from django.conf import settings
 from django.urls import reverse
@@ -126,6 +127,28 @@ def ena_card(request: AnalysisRequest, analyses) -> dict:
             "admin:analysis_requests_analysisrequest_run_ena_checks", args=[request.pk]
         ),
     }
+
+
+ENA_BROKERS = "ena-brokers@ebi.ac.uk"
+
+
+def ena_email_url(accession: str, secondary: Optional[str], ticket_id: int) -> str:
+    """
+    mailto: link drafting an email to the ENA helpdesk about the study (as `enaEmail` in the extension).
+    Study metadata only, never requester data; the problem itself is written in the mail client.
+    """
+    study = f"{accession} ({secondary})" if secondary else accession
+    subject = f"Query about study {accession}" + (
+        f" / {secondary}" if secondary else ""
+    )
+    body = (
+        "Dear ENA team,\n\n"
+        f"We have received a request to process study {study} with MGnify, and have come across the following issue:\n\n\n\n"
+        "Could you please look into this?\n\n"
+        "Many thanks,\nMGnify team\nEuropean Bioinformatics Institute (EMBL-EBI)\n"
+        f"(Our ref: RT #{ticket_id})"
+    )
+    return f"mailto:{ENA_BROKERS}?subject={quote(subject)}&body={quote(body)}"
 
 
 def template_values(request: AnalysisRequest, analyses) -> dict:
@@ -288,6 +311,19 @@ def page_context(request: AnalysisRequest) -> dict:
             else ""
         ),
         "conversation": conversation,  # not "messages": that would hide Django's admin messages
+        "ena_email_url": (
+            ena_email_url(
+                accession,
+                (
+                    (request.ena_study.additional_accessions or [None])[0]
+                    if request.ena_study_id
+                    else None
+                ),
+                request.rt_ticket_id,
+            )
+            if accession
+            else ""
+        ),
         "edit_url": reverse(
             "admin:analysis_requests_analysisrequest_change", args=[request.pk]
         ),

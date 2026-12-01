@@ -69,7 +69,7 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
             </details>
           {% endif %}
 
-          <div class="rq-row"><a class="rq-btn" href="{{ edit_url }}">Edit request</a></div>
+          {% if ena_email_url %}<div class="rq-row"><a class="rq-btn" href="{{ ena_email_url }}" title="Opens your mail client with a draft to the ENA helpdesk (study details only)">Draft email to ENA</a></div>{% endif %}
         </div>
       </div>
 
