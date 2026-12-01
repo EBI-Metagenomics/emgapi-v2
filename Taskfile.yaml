@@ -49,6 +49,19 @@ tasks:
     cmds:
       - docker compose run app python manage.py {{.CLI_ARGS}}
 
+  sync-rt-ticket:
+    desc: >-
+      Read one RT ticket into the analysis requests (read-only towards RT).
+      E.g. `EMG_RT__URL=https://<rt-host>/REST/2.0/ EMG_RT__TOKEN=<token> task sync-rt-ticket TICKET=123456`
+    cmds:
+      # -e NAME without a value passes the variable from your shell; nothing secret is stored in this file.
+      - docker compose run -e EMG_RT__URL -e EMG_RT__TOKEN app python manage.py sync_rt_requests --ticket {{.TICKET}}
+    env:  # also works when given as `task sync-rt-ticket TICKET=… EMG_RT__TOKEN=…`
+      EMG_RT__URL: '{{.EMG_RT__URL}}'
+      EMG_RT__TOKEN: '{{.EMG_RT__TOKEN}}'
+    requires:
+      vars: [TICKET, EMG_RT__URL, EMG_RT__TOKEN]
+
   sbatch:
     desc: "Dispatch a slurm job to the mini slurm cluster. E.g. task sbatch -- --wait -t 0:00:30 --mem=10M --wrap=\"echo 'hello world'\" -o hello-world.out"
     cmds:
