@@ -69,7 +69,6 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
             </details>
           {% endif %}
 
-          {% if ena_email_url %}<div class="rq-row"><a class="rq-btn" href="{{ ena_email_url }}" title="Opens your mail client with a draft to the ENA helpdesk (study details only)">Draft email to ENA</a></div>{% endif %}
         </div>
       </div>
 
@@ -111,6 +110,7 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
             <div class="rq-muted">{% if accession %}Not checked yet. Use ↻ Run checks to check the study in ENA.{% else %}No study accession to check.{% endif %}</div>
           {% endfor %}
           {% if ena.checked_at %}<div class="rq-small rq-muted">Checked {{ ena.checked_at|timesince }} ago</div>{% endif %}
+          {% if ena_email_url %}<div class="rq-row"><a class="rq-btn" href="{{ ena_email_url }}" title="Opens your mail client with a draft to the ENA helpdesk (study details only)">Draft email to ENA</a></div>{% endif %}
         </div>
       </div>
 

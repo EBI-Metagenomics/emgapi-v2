@@ -435,7 +435,10 @@ def test_request_page_has_ena_draft_and_no_edit_button(admin_client):
     page = admin_client.get(
         reverse("admin:analysis_requests_analysisrequest_page", args=[req.pk])
     ).content.decode()
-    assert "Draft email to ENA" in page and "mailto:ena-brokers@ebi.ac.uk" in page
+    ena_card = page[page.index('id="ena"') : page.index("<span>MGnify</span>")]
+    assert (
+        "Draft email to ENA" in ena_card and "mailto:ena-brokers@ebi.ac.uk" in ena_card
+    )
     assert "Edit request</a>" not in page
     assert (
         "a%40example.org" not in page.split("mailto:")[1].split('"')[0]
