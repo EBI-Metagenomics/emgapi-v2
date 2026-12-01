@@ -153,9 +153,10 @@ class RestRTSource:
                 "Content"
             ):
                 try:
-                    return base64.b64decode(att["Content"]).decode("utf-8", "replace")
+                    text = base64.b64decode(att["Content"]).decode("utf-8", "replace")
                 except ValueError:
-                    return str(att["Content"])
+                    text = str(att["Content"])
+                return text.replace("\x00", "")  # PostgreSQL text cannot hold NUL bytes
         return ""
 
     def _paged(self, selector: str, params: dict) -> Iterator[dict]:

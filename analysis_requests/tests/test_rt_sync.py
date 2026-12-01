@@ -365,3 +365,25 @@ def test_conversation_is_stored_once_with_who_wrote_it():
     kinds = list(request.messages.values_list("kind", flat=True))  # newest first
     assert kinds == ["from_requester", "comment", "to_requester", "request"]
     assert request.messages.first().content == "Any news?"
+
+
+def test_rest_source_drops_nul_bytes_from_message_text():
+    pages = {
+        ("ticket/1/history", 1): {
+            "pages": 1,
+            "items": [
+                {
+                    "id": "11",
+                    "Type": "Correspond",
+                    "Created": "2026-11-30T09:00:00Z",
+                    "ObjectId": "1",
+                }
+            ],
+        },
+        ("transaction/11/attachments", 1): {
+            "pages": 1,
+            "items": [{"ContentType": "text/plain", "Content": b64("Hello\x00 there")}],
+        },
+    }
+    source = RestRTSource(client=FakeClient(pages), queue="emg_queue")
+    assert source.history(1)[0].content == "Hello there"
