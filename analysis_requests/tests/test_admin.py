@@ -86,13 +86,14 @@ def test_request_page_shows_cards_and_conversation_newest_first(admin_client):
     assert "Next: Not started" in page and "Dismiss" in page
     assert "a.researcher@example.org" in page and "Samples 1–4 are controls." in page
     assert "No MGnify study for PRJEB70011 yet" in page
+    # the reply box above the conversation also holds template texts, so look in the conversation only
+    conversation = page[page.index("CONVERSATION") :]
     assert (
-        page.index("Started assembly")
-        < page.index("Dear A. Researcher")
-        < page.index("Study accession: PRJEB70011")
+        conversation.index("Started assembly")
+        < conversation.index("Dear A. Researcher")
+        < conversation.index("Study accession: PRJEB70011")
     )
     assert "QUOTED-EARLIER-MESSAGE" not in page  # quoted earlier message dropped
-    assert "Sending to RT is not connected yet" in page
 
     changelist = admin_client.get(
         reverse("admin:analysis_requests_analysisrequest_changelist")
@@ -336,3 +337,66 @@ def test_request_page_shows_admin_messages(admin_client, monkeypatch):
     )
     page = admin_client.post(run_url, follow=True).content.decode()
     assert "ENA checks for #900302 · PRJEB1: raw_reads: ok." in page
+
+
+@pytest.mark.django_db
+def test_reply_box_suggests_a_filled_template_and_sends_on_post(
+    admin_client, monkeypatch
+):
+    import json
+
+    from analysis_requests import rt_send
+
+    req = AnalysisRequest.objects.create(
+        rt_ticket_id=900401,
+        study_accession="PRJEB1",
+        requester_name="A. Researcher",
+        requester_email="a@example.org",
+        is_private=True,
+        rt_status="open",
+    )
+    req.requested_analyses.create(analysis_type="amplicon")
+    page_url = reverse("admin:analysis_requests_analysisrequest_page", args=[req.pk])
+    page = admin_client.get(page_url).content.decode()
+    assert "tpl: 'confirm-private-amplicon'" in page
+    texts = json.loads(
+        page.split('id="rq-template-texts" type="application/json">')[1].split(
+            "</script>"
+        )[0]
+    )
+    assert texts["confirm-private-amplicon"].startswith("Dear A. Researcher,")
+
+    sent = []
+    monkeypatch.setattr(
+        rt_send,
+        "send",
+        lambda r, kind, text, resolve, template_id: sent.append(
+            (r.pk, kind, text, resolve, template_id)
+        )
+        or rt_send.SendResult(resolve, True),
+    )
+    send_url = reverse("admin:analysis_requests_analysisrequest_send", args=[req.pk])
+    assert admin_client.get(send_url).status_code == 405  # POST only
+
+    response = admin_client.post(
+        send_url,
+        {
+            "kind": "reply",
+            "text": "Dear A,",
+            "resolve": "1",
+            "template": "confirm-private-amplicon",
+        },
+        follow=True,
+    )
+    assert sent == [(req.pk, "reply", "Dear A,", True, "confirm-private-amplicon")]
+    assert (
+        "Reply sent to the requester and the ticket resolved."
+        in response.content.decode()
+    )
+
+    def refuse(*args, **kwargs):
+        raise rt_send.SendError("Nothing to send: the text is empty.")
+
+    monkeypatch.setattr(rt_send, "send", refuse)
+    response = admin_client.post(send_url, {"kind": "comment", "text": ""}, follow=True)
+    assert "Nothing to send: the text is empty." in response.content.decode()

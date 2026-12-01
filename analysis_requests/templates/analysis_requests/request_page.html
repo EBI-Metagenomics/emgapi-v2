@@ -129,21 +129,39 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
 
     {# ---------- conversation ---------- #}
     <div class="rq-col" id="conversation">
-      <div class="rq-box" x-data="{ tab: 'reply' }">
+      {{ composer.texts|json_script:"rq-template-texts" }}
+      {{ composer.resolve|json_script:"rq-template-resolve" }}
+      <form class="rq-box" method="post" action="{{ send_url }}"
+            x-data="{ tab: 'reply', tpl: '{{ composer.suggested }}', reply: '', comment: '', resolve: false,
+                      texts: JSON.parse(document.getElementById('rq-template-texts').textContent),
+                      resolves: JSON.parse(document.getElementById('rq-template-resolve').textContent),
+                      pick() { this.reply = this.texts[this.tpl] || ''; this.resolve = !!this.resolves[this.tpl]; } }"
+            x-init="pick()"
+            x-on:submit="if (!confirm(tab === 'reply' ? 'Send this reply by email to {{ req.requester_email|default:"the requester"|escapejs }} through RT?' : 'Add this internal comment to RT ticket #{{ req.rt_ticket_id }}?')) $event.preventDefault()">
+        {% csrf_token %}
+        <input type="hidden" name="kind" :value="tab">
+        <input type="hidden" name="template" :value="tab === 'reply' ? tpl : ''">
         <div class="rq-tabs">
           <button type="button" class="rq-tab" :class="tab === 'reply' && 'on'" x-on:click="tab = 'reply'">Reply to requester</button>
           <button type="button" class="rq-tab" :class="tab === 'comment' && 'on'" x-on:click="tab = 'comment'">Internal comment</button>
           <span style="flex:1"></span>
-          <select class="rq-select" x-show="tab === 'reply'" disabled title="Email templates come later"><option>Template: none yet</option></select>
+          <select class="rq-select" x-show="tab === 'reply'" x-model="tpl" x-on:change="pick()" aria-label="Template">
+            <option value="">No template</option>
+            {% for group, items in composer.groups.items %}
+              <optgroup label="{{ group }}">{% for t in items %}<option value="{{ t.id }}">Template: {{ t.label }}{% if t.id == composer.suggested %} (suggested){% endif %}</option>{% endfor %}</optgroup>
+            {% endfor %}
+          </select>
         </div>
-        <div class="rq-to rq-muted" x-show="tab === 'reply'">To <span style="color:var(--rq-text)">{{ req.requester_name|default:"the requester" }}{% if req.requester_email %} &lt;{{ req.requester_email }}&gt;{% endif %}</span></div>
-        <textarea class="rq-textarea" :placeholder="tab === 'reply' ? 'Write a reply to the requester…' : 'Write an internal comment (not sent to the requester)…'"></textarea>
+        <div class="rq-to rq-muted" x-show="tab === 'reply'">To <span style="color:var(--rq-text)">{{ req.requester_name|default:"the requester" }}{% if req.requester_email %} &lt;{{ req.requester_email }}&gt;{% endif %}</span> · RT emails the ticket's requestors</div>
+        <textarea class="rq-textarea" name="text" x-show="tab === 'reply'" x-model="reply" :disabled="tab !== 'reply'" rows="12" placeholder="Write a reply to the requester…"></textarea>
+        <textarea class="rq-textarea" name="text" x-show="tab === 'comment'" x-model="comment" :disabled="tab !== 'comment'" placeholder="Write an internal comment (not sent to the requester)…"></textarea>
         <div class="rq-foot">
-          <span class="rq-small rq-muted" style="flex:1">Sending to RT is not connected yet: nothing written here is sent or saved.</span>
-          <label class="rq-small" style="display:flex;gap:6px;align-items:center" x-show="tab === 'reply'"><input type="checkbox" disabled> Resolve ticket</label>
-          <button type="button" class="rq-btn rq-btn-primary" disabled x-text="tab === 'reply' ? 'Send reply' : 'Add comment'">Send reply</button>
+          <span class="rq-small rq-muted" style="flex:1" x-show="tab === 'reply'">Values in [[…]] are unknown: fill them in before sending.</span>
+          <span class="rq-small rq-muted" style="flex:1" x-show="tab === 'comment'">Only visible to the team in RT.</span>
+          <label class="rq-small" style="display:flex;gap:6px;align-items:center" x-show="tab === 'reply'"><input type="checkbox" name="resolve" value="1" x-model="resolve"> Resolve ticket</label>
+          <button type="submit" class="rq-btn rq-btn-primary" x-text="tab === 'reply' ? 'Send reply' : 'Add comment'">Send reply</button>
         </div>
-      </div>
+      </form>
 
       <div class="rq-sect">CONVERSATION <span class="rq-chip rq-chip-gray">{{ conversation|length }}</span><span style="flex:1"></span><span class="rq-small rq-normal" style="letter-spacing:0">newest first</span></div>
 

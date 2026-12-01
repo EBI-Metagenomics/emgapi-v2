@@ -13,6 +13,7 @@ from django.views.decorators.http import require_POST
 from unfold.admin import ModelAdmin, TabularInline
 from unfold.decorators import action, display
 
+from analysis_requests import rt_send
 from analysis_requests.ena_checks import run_ena_checks
 from analysis_requests.models import AnalysisRequest, RequestedAnalysis, RequestFlowRun
 from analysis_requests.request_page import page_context
@@ -213,6 +214,11 @@ class AnalysisRequestAdmin(ModelAdmin):
                 name="analysis_requests_analysisrequest_run_ena_checks",
             ),
             path(
+                "<int:pk>/send/",
+                view(require_POST(self.send_to_rt)),
+                name="analysis_requests_analysisrequest_send",
+            ),
+            path(
                 "<int:pk>/page/",
                 view(self.request_page),
                 name="analysis_requests_analysisrequest_page",
@@ -283,7 +289,42 @@ class AnalysisRequestAdmin(ModelAdmin):
                 "title": f"{context['types']} · #{analysis_request.rt_ticket_id}",
                 "opts": self.model._meta,
                 "original": analysis_request,
+                "send_url": reverse(
+                    "admin:analysis_requests_analysisrequest_send", args=[pk]
+                ),
             },
+        )
+
+    def send_to_rt(self, request, pk):
+        """Sends the reply / internal comment written on the request page to RT (the curator clicked Send)."""
+        analysis_request = get_object_or_404(AnalysisRequest, pk=pk)
+        kind = request.POST.get("kind", "")
+        try:
+            result = rt_send.send(
+                analysis_request,
+                kind,
+                request.POST.get("text", ""),
+                resolve=request.POST.get("resolve") == "1",
+                template_id=request.POST.get("template") or None,
+            )
+        except rt_send.SendError as e:
+            self.message_user(request, str(e), messages.ERROR)
+            return redirect(
+                reverse("admin:analysis_requests_analysisrequest_page", args=[pk])
+                + "#conversation"
+            )
+        what = (
+            "Reply sent to the requester"
+            if kind == rt_send.REPLY
+            else "Internal comment added"
+        )
+        extra = " and the ticket resolved" if result.resolved else ""
+        if not result.synced:
+            extra += ". The conversation here updates on the next RT sync"
+        self.message_user(request, f"{what}{extra}.", messages.SUCCESS)
+        return redirect(
+            reverse("admin:analysis_requests_analysisrequest_page", args=[pk])
+            + "#conversation"
         )
 
     def dismiss_next(self, request, pk):

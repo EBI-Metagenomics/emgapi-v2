@@ -16,6 +16,7 @@ from typing import Optional
 from django.conf import settings
 from django.urls import reverse
 
+from analysis_requests.email_templates import TEMPLATES, default_template, render
 from analysis_requests.models import AnalysisRequest, RequestedAnalysis, RequestMessage
 from analysis_requests.next_action import ActionKind, ListGroup, NextAction
 from analysis_requests.rt_parsing import FORM_LABELS, parse_request_form, strip_quoted
@@ -127,6 +128,59 @@ def ena_card(request: AnalysisRequest, analyses) -> dict:
     }
 
 
+def template_values(request: AnalysisRequest, analyses) -> dict:
+    """Values for the email templates; missing ones stay as [[...]] in the text."""
+    checked = {a.analysis_type: (a.ena_checks or {}) for a in analyses}
+    runs = next(
+        (
+            c.get("eligible")
+            for t, c in checked.items()
+            if t != "assembly_analysis" and c
+        ),
+        None,
+    )
+    assemblies = (checked.get("assembly_analysis") or {}).get("eligible")
+    tpa = next(
+        (
+            a.assemblies_study_accession
+            for a in analyses
+            if a.assemblies_study_accession
+        ),
+        None,
+    )
+    return {
+        "name": request.requester_name,
+        "accession": request.study_accession,
+        "run_count": runs,
+        "assembly_count": assemblies,
+        "tpa_project": tpa,
+        "mgys": request.study.accession if request.study_id else None,
+    }
+
+
+def composer(request: AnalysisRequest, analyses, action: NextAction) -> dict:
+    """Templates for the reply box (rendered here, picked in the page) and the one to suggest."""
+    if action.kind == ActionKind.EMAIL_FINISHED:
+        stage = "finished"
+    elif action.kind == ActionKind.NEXT_STEP and action.step == "assembly_analysis":
+        stage = "assembled"
+    else:
+        stage = "confirm"
+    first_type = analyses[0].analysis_type if analyses else None
+    values = template_values(request, analyses)
+    groups: dict[str, list] = {}
+    for t in TEMPLATES.values():
+        groups.setdefault(t.group, []).append(
+            {"id": t.id, "label": t.label, "resolve": t.resolve}
+        )
+    return {
+        "groups": groups,
+        "texts": {t_id: render(t_id, values) for t_id in TEMPLATES},
+        "resolve": {t.id: t.resolve for t in TEMPLATES.values()},
+        "suggested": default_template(first_type, request.is_private, stage),
+    }
+
+
 @dataclass
 class Message:
     kind: str  # RequestMessage.Kind
@@ -216,6 +270,7 @@ def page_context(request: AnalysisRequest) -> dict:
             request.ena_study.additional_accessions if request.ena_study_id else []
         ),
         "ena": ena_card(request, analyses),
+        "composer": composer(request, analyses, action),
         "mgnify_study": request.study,
         "mgnify_study_url": (
             reverse("admin:analyses_study_change", args=[request.study_id])
