@@ -1,7 +1,7 @@
 {% extends "admin/base.html" %}
 {% comment %}
 Requests list, as the agreed RT Helper design: open tickets grouped by what they need, one row per ticket with its
-next step. The button on a row opens the request page (nothing runs from the list).
+next step. The ticket number opens the request page (nothing runs from the list).
 {% endcomment %}
 
 {% block extrastyle %}
@@ -30,8 +30,6 @@ next step. The button on a row opens the request page (nothing runs from the lis
   .rq-label { font-weight:600; }
   .rq-label.fail { color:#d1242f; }
   .dark .rq-icon.fail, .dark .rq-label.fail { color:#f85149; }
-  .rq-table td.rq-right { text-align:right; }
-  .rq a.rq-btn { color:var(--rq-text); }
 </style>
 {% endblock %}
 
@@ -66,11 +64,11 @@ next step. The button on a row opens the request page (nothing runs from the lis
   <div class="rq-tablebox">
     <table class="rq-table">
       <thead>
-        <tr><th style="width:44px"></th><th>Status</th><th>Ticket</th><th>Study</th><th>Type</th><th>Requester</th><th>Privacy</th><th>Last activity</th><th></th></tr>
+        <tr><th style="width:44px"></th><th>Status</th><th>Ticket</th><th>Study</th><th>Type</th><th>Requester</th><th>Privacy</th><th>Last activity</th></tr>
       </thead>
       <tbody>
         {% for group in groups %}
-          <tr class="rq-group"><td colspan="9">{{ group.title }} <span class="rq-chip {{ group.css }}" style="letter-spacing:0">{{ group.rows|length }}</span></td></tr>
+          <tr class="rq-group"><td colspan="8">{{ group.title }} <span class="rq-chip {{ group.css }}" style="letter-spacing:0">{{ group.rows|length }}</span></td></tr>
           {% for row in group.rows %}
             <tr>
               <td style="padding-left:20px"><span class="rq-icon {{ row.icon_css }}">{{ row.icon }}</span></td>
@@ -81,16 +79,14 @@ next step. The button on a row opens the request page (nothing runs from the lis
               <td>{{ row.request.requester_name|default:"—" }}</td>
               <td><span class="rq-chip {% if row.request.is_private %}rq-chip-priv{% else %}rq-chip-pub{% endif %}">{% if row.request.is_private %}private{% else %}public{% endif %}</span></td>
               <td class="rq-muted">{% if row.last_activity %}{{ row.last_activity|timesince }} ago{% endif %}</td>
-              <td class="rq-right">{% if row.button %}<a class="rq-btn" href="{{ row.button.1 }}">{{ row.button.0 }}</a>{% endif %}</td>
             </tr>
           {% endfor %}
         {% empty %}
-          <tr><td colspan="9" class="rq-muted" style="padding:20px">No open requests{% if filters.owner != "all" or filters.type != "all" or filters.privacy != "all" %} with these filters{% endif %}. Sync the RT queue to fetch new tickets.</td></tr>
+          <tr><td colspan="8" class="rq-muted" style="padding:20px">No open requests{% if filters.owner != "all" or filters.type != "all" or filters.privacy != "all" %} with these filters{% endif %}. Sync the RT queue to fetch new tickets.</td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
 
-  <p class="rq-muted rq-small" style="margin-top:12px">The button on the right is the next step; it opens the request page at that card (nothing runs from the list).</p>
 </div>
 {% endblock %}

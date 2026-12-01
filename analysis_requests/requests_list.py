@@ -1,7 +1,7 @@
 """
 The requests list, as the agreed RT Helper design: open tickets grouped by what they need (Needs action, Waiting,
-Running, Not started, Done), one row per ticket with its next step. The button on each row only opens the request
-page; nothing runs from the list.
+Running, Not started, Done), one row per ticket with its next step; the ticket number opens the request page.
+Nothing runs from the list.
 """
 
 from __future__ import annotations
@@ -40,18 +40,6 @@ ICONS = {
     ActionKind.NOT_STARTED: ("·", "idle"),
     ActionKind.DONE: ("✓", "done"),
 }
-# Button per next action (label, page anchor). It opens the request page at that card.
-BUTTONS = {
-    ActionKind.REPLY: ("Reply", "conversation"),
-    ActionKind.FAILED: ("Open", ""),
-    ActionKind.RESUME: ("Resume", ""),
-    ActionKind.NEXT_STEP: ("Start", ""),
-    ActionKind.FINALIZE: ("Start", ""),
-    ActionKind.EMAIL_FINISHED: ("Write email", "conversation"),
-    ActionKind.NOT_STARTED: ("Run checks", "ena"),
-    ActionKind.CHOOSE_TYPE: ("Choose type", "edit"),
-}
-
 ALL = "all"
 ME = "me"
 
@@ -65,7 +53,6 @@ class Row:
     types: str
     last_activity: Optional[datetime]
     page_url: str
-    button: Optional[tuple[str, str]]  # (label, url)
 
 
 @dataclass
@@ -120,16 +107,6 @@ def _row(request: AnalysisRequest) -> Row:
         "admin:analysis_requests_analysisrequest_page", args=[request.pk]
     )
     icon, icon_css = ICONS.get(action.kind, ("›", "next"))
-    button = BUTTONS.get(action.kind)
-    if button:
-        label, anchor = button
-        if anchor == "edit":
-            url = reverse(
-                "admin:analysis_requests_analysisrequest_change", args=[request.pk]
-            )
-        else:
-            url = f"{page_url}#{anchor}" if anchor else page_url
-        button = (label, url)
     types = (
         " + ".join(
             a.get_analysis_type_display() for a in request.requested_analyses.all()
@@ -153,7 +130,6 @@ def _row(request: AnalysisRequest) -> Row:
         types,
         max(times) if times else request.updated_at,
         page_url,
-        button,
     )
 
 

@@ -316,7 +316,8 @@ def test_ena_card_on_request_page_and_run_checks_button(admin_client, monkeypatc
     changelist = admin_client.get(
         reverse("admin:analysis_requests_analysisrequest_changelist")
     ).content.decode()
-    assert f'{page_url}#ena">Run checks<' in changelist.replace("\n", "")
+    assert f'href="{page_url}"' in changelist  # the ticket number opens the page
+    assert "Run checks<" not in changelist  # no row buttons in the list
 
 
 @pytest.mark.django_db
