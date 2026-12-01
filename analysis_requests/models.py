@@ -192,12 +192,12 @@ class AnalysisRequest(TimeStampedModel):
         )
 
     def dismiss_next(self, action: NextAction, save=True):
-        self.dismissed_next = action.key
+        self.dismissed_next = action.note_id
         if save:
             self.save(update_fields=["dismissed_next", "updated_at"])
 
     def is_next_dismissed(self, action: NextAction) -> bool:
-        return bool(self.dismissed_next) and self.dismissed_next == action.key
+        return bool(self.dismissed_next) and self.dismissed_next == action.note_id
 
 
 class RequestedAnalysis(TimeStampedModel):

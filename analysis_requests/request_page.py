@@ -1,0 +1,158 @@
+"""
+What the request page shows, as plain values for the template (`analysis_requests/request_page.html`).
+
+Layout agreed from the RT Helper mockups (design P1): a dismissable "Next: …" note on top; request info on the
+left (ticket card with the analysis type as its title, then MGnify); the conversation on the right, newest first,
+with the reply / internal comment box on top. ENA checks and Prefect cards come later.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Optional
+
+from django.conf import settings
+from django.urls import reverse
+
+from analysis_requests.models import AnalysisRequest, RequestMessage
+from analysis_requests.next_action import ActionKind, ListGroup, NextAction
+from analysis_requests.rt_parsing import FORM_LABELS, parse_request_form, strip_quoted
+
+# One explaining line under the "Next: …" title (as in the extension's NEXT_DETAIL).
+NEXT_DETAIL = {
+    ActionKind.REPLY: "The requester wrote after our last reply. Reply, or dismiss if it needs no answer.",
+    ActionKind.CHOOSE_TYPE: "Choose the analysis type with Edit.",
+    ActionKind.NOT_STARTED: "Check the ENA results, send the confirmation email, then start the first step in Prefect.",
+    ActionKind.RESUME: "The run is paused and waits for input. Resume it in Prefect.",
+    ActionKind.FAILED: "Check the logs in Prefect, then retry there or start a new run.",
+    ActionKind.RUNNING: "Nothing needs you until the run finishes.",
+    ActionKind.NEXT_STEP: "Send the progress email, then start the next step in Prefect.",
+    ActionKind.FINALIZE: "All batches finished. Start Finalize in Prefect.",
+    ActionKind.EMAIL_FINISHED: "Send the results email and resolve the ticket.",
+}
+
+# Status chip on the ticket card: (label, css class) per list group.
+GROUP_CHIPS = {
+    ListGroup.NEEDS_ACTION: ("Needs action", "rq-chip-warn"),
+    ListGroup.WAITING: ("Waiting", "rq-chip-gray"),
+    ListGroup.RUNNING: ("Running", "rq-chip-run"),
+    ListGroup.NOT_STARTED: ("Not started", "rq-chip-gray"),
+    ListGroup.DONE: ("Done", "rq-chip-done"),
+}
+
+
+def format_request_form(text: str) -> str:
+    """The web form arrives as one line ("Study accession: X;Public;…"): one field per line, if it is the form."""
+    if not parse_request_form(text).recognised:
+        return text.strip()
+    labels = "|".join(label.replace(" ", r"\s+") for label in FORM_LABELS)
+    text = re.sub(rf"(?=(?:{labels})\s*:)", "\n", text)  # a new line before each label
+    text = re.sub(r"[ \t]*;[ \t]*\n", "\n", text)  # no ";" left at line ends
+    text = re.sub(
+        r";[ \t]*(Public|Private)[ \t]*\n", r"\n\1\n", text
+    )  # privacy on its own line
+    return text.strip()
+
+
+@dataclass
+class Message:
+    kind: str  # RequestMessage.Kind
+    who: str
+    verb: str  # "wrote", "replied by email", …
+    sent_at: Optional[datetime]
+    text: str
+    on_ticket: Optional[
+        int
+    ]  # set when the message came from a ticket merged into this one
+
+    @property
+    def is_comment(self) -> bool:
+        return self.kind == RequestMessage.Kind.COMMENT
+
+    @property
+    def is_ours(self) -> bool:
+        return self.kind == RequestMessage.Kind.TO_REQUESTER
+
+    @property
+    def initials(self) -> str:
+        if self.is_ours:
+            return "MG"
+        letters = [p[0] for p in self.who.replace(".", " ").split() if p[:1].isalpha()]
+        return "".join(letters[:2]).upper() or "?"
+
+
+def _message(m: RequestMessage, request: AnalysisRequest) -> Message:
+    requester = request.requester_name or m.author or "Requester"
+    if m.kind == RequestMessage.Kind.TO_REQUESTER:
+        who, verb, text = (
+            f"MGnify team ({m.author})" if m.author else "MGnify team",
+            "replied by email",
+            strip_quoted(m.content),
+        )
+    elif m.kind == RequestMessage.Kind.COMMENT:
+        who, verb, text = (
+            m.author or "Curator",
+            "internal comment",
+            strip_quoted(m.content),
+        )
+    elif m.kind == RequestMessage.Kind.REQUEST:
+        who, verb, text = (
+            requester,
+            "opened the request",
+            format_request_form(m.content),
+        )
+    else:
+        who, verb, text = requester, "wrote", strip_quoted(m.content)
+    on_ticket = m.rt_ticket_id if m.rt_ticket_id != request.rt_ticket_id else None
+    return Message(m.kind, who, verb, m.sent_at, text, on_ticket)
+
+
+def page_context(request: AnalysisRequest) -> dict:
+    analyses = list(request.requested_analyses.all())
+    types = (
+        " + ".join(a.get_analysis_type_display() for a in analyses)
+        or "Analysis type not chosen"
+    )
+    action: NextAction = request.next_action()
+    show_note = action.kind != ActionKind.DONE and not request.is_next_dismissed(action)
+    detail = NEXT_DETAIL.get(action.kind, "")
+    if action.kind == ActionKind.BLOCKED and request.blocked_note:
+        detail = request.blocked_note
+
+    messages = [_message(m, request) for m in request.messages.all()]
+    opened = min((m.sent_at for m in messages if m.sent_at), default=request.created_at)
+    chip_label, chip_class = GROUP_CHIPS[action.list_group]
+    accession = request.study_accession or (
+        request.ena_study.accession if request.ena_study_id else ""
+    )
+    ena_prefix = str(settings.EMG_CONFIG.ena.browser_view_url_prefix).rstrip("/")
+
+    return {
+        "req": request,
+        "types": types,
+        "next": action,
+        "next_detail": detail,
+        "show_next_note": show_note,
+        "status_chip": {"label": chip_label, "css": chip_class},
+        "opened": opened,
+        "accession": accession,
+        "ena_url": f"{ena_prefix}/{accession}" if accession else "",
+        "secondary_accessions": (
+            request.ena_study.additional_accessions if request.ena_study_id else []
+        ),
+        "mgnify_study": request.study,
+        "mgnify_study_url": (
+            reverse("admin:analyses_study_change", args=[request.study_id])
+            if request.study_id
+            else ""
+        ),
+        "messages": messages,
+        "edit_url": reverse(
+            "admin:analysis_requests_analysisrequest_change", args=[request.pk]
+        ),
+        "dismiss_url": reverse(
+            "admin:analysis_requests_analysisrequest_dismiss_next", args=[request.pk]
+        ),
+    }

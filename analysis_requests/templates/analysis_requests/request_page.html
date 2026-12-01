@@ -1,0 +1,201 @@
+{% extends "unfold/layouts/base.html" %}
+{% comment %}
+Request page, laid out as the agreed RT Helper mockup (P1): "Next: …" note on top, request info left,
+conversation right (reply / comment box on top, newest first). ENA checks and Prefect cards come later.
+{% endcomment %}
+
+{% block extrastyle %}
+{{ block.super }}
+<style>
+  .rq { --rq-border:#d1d9e0; --rq-subtle:#f6f8fa; --rq-muted:#59636e; --rq-text:#1f2328; --rq-link:#0969da;
+        --rq-warn-bg:#fff8c5; --rq-warn-border:#d4a72c66; --rq-warn-text:#9a6700;
+        --rq-info-bg:#ddf4ff; --rq-info-border:#54aeff66; --rq-hl:#ddf4ff; --rq-panel:#ffffff;
+        color:var(--rq-text); font-size:14px; }
+  .dark .rq { --rq-border:#3d444d; --rq-subtle:#151b23; --rq-muted:#9198a1; --rq-text:#f0f6fc; --rq-link:#4493f8;
+        --rq-warn-bg:#bb800926; --rq-warn-border:#bb800966; --rq-warn-text:#d29922;
+        --rq-info-bg:#388bfd1a; --rq-info-border:#388bfd66; --rq-hl:#388bfd26; --rq-panel:#0d1117; }
+  .rq a { color:var(--rq-link); }
+  .rq-grid { display:grid; grid-template-columns:minmax(0, 560px) minmax(0, 1fr); border:1px solid var(--rq-border);
+             border-radius:6px; overflow:hidden; background:var(--rq-panel); }
+  @media (max-width: 1100px) { .rq-grid { grid-template-columns:1fr; } }
+  .rq-col { padding:16px 20px; display:flex; flex-direction:column; gap:12px; min-width:0; }
+  .rq-col + .rq-col { border-left:1px solid var(--rq-border); background:var(--rq-subtle); }
+  @media (max-width: 1100px) { .rq-col + .rq-col { border-left:0; border-top:1px solid var(--rq-border); } }
+
+  .rq-note { display:flex; gap:10px; align-items:center; padding:12px 14px; border-radius:6px; margin-bottom:16px;
+             border:1px solid var(--rq-warn-border); background:var(--rq-warn-bg); }
+  .rq-note.info { border-color:var(--rq-info-border); background:var(--rq-info-bg); }
+  .rq-note b { font-size:14px; }
+
+  .rq-box { border:1px solid var(--rq-border); border-radius:6px; background:var(--rq-panel); overflow:hidden; }
+  .rq-bh { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 12px; min-height:40px;
+           background:var(--rq-subtle); border-bottom:1px solid var(--rq-border); font-weight:600; }
+  .rq-bb { padding:12px; display:flex; flex-direction:column; gap:10px; }
+  .rq-small { font-size:12px; } .rq-muted { color:var(--rq-muted); } .rq-normal { font-weight:400; }
+  .rq-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+
+  .rq-chip { display:inline-block; font-size:12px; font-weight:500; line-height:18px; padding:0 7px; border-radius:2em;
+             border:1px solid transparent; white-space:nowrap; }
+  .rq-chip-pub { color:#0969da; background:#ddf4ff; border-color:#54aeff66; }
+  .rq-chip-priv, .rq-chip-warn, .rq-chip-int { color:#9a6700; background:#fff8c5; border-color:#d4a72c66; }
+  .rq-chip-run { color:#fff; background:#0969da; border-color:#0969da; }
+  .rq-chip-gray { color:#59636e; background:#f6f8fa; border-color:#d1d9e0; }
+  .rq-chip-done { color:#8250df; background:#fbefff; border-color:#c297ff66; }
+  .dark .rq-chip-pub { color:#4493f8; background:#388bfd1a; border-color:#388bfd66; }
+  .dark .rq-chip-priv, .dark .rq-chip-warn, .dark .rq-chip-int { color:#d29922; background:#bb800926; border-color:#bb800966; }
+  .dark .rq-chip-gray { color:#9198a1; background:#151b23; border-color:#3d444d; }
+  .dark .rq-chip-done { color:#ab7df8; background:#ab7df826; border-color:#ab7df866; }
+
+  .rq-kv { display:grid; grid-template-columns:110px 1fr; gap:6px 12px; font-size:13px; margin:0; }
+  .rq-kv dt { color:var(--rq-muted); } .rq-kv dd { margin:0; overflow-wrap:anywhere; }
+  .rq-edit { color:var(--rq-muted) !important; margin-left:6px; text-decoration:none; font-size:12px; }
+  .rq-details summary { cursor:pointer; padding:8px 12px; background:var(--rq-subtle); font-size:13px; font-weight:500;
+                        list-style:none; display:flex; justify-content:space-between; }
+  .rq-details summary::-webkit-details-marker { display:none; }
+  .rq-details summary::after { content:"Show"; color:var(--rq-link); font-weight:400; font-size:12px; }
+  .rq-details[open] summary::after { content:"Hide"; }
+  .rq-details[open] summary { border-bottom:1px solid var(--rq-border); }
+  .rq-pre { white-space:pre-line; font-size:13px; overflow-wrap:anywhere; }
+  .rq-warn { border:1px solid var(--rq-warn-border); background:var(--rq-warn-bg); border-radius:6px; padding:8px 12px; font-size:13px; }
+
+  .rq-sect { font-size:12px; font-weight:600; letter-spacing:.06em; color:var(--rq-muted); display:flex; gap:8px; align-items:center; }
+  .rq-tabs { display:flex; align-items:center; padding:0 8px; background:var(--rq-subtle); border-bottom:1px solid var(--rq-border); }
+  .rq-tab { font-size:14px; padding:8px 14px; color:var(--rq-muted); border-bottom:2px solid transparent; margin-bottom:-1px; cursor:pointer; background:none; }
+  .rq-tab.on { color:var(--rq-text); font-weight:600; border-bottom-color:#fd8c73; }
+  .rq-select, .rq-textarea { border:1px solid var(--rq-border); border-radius:6px; background:var(--rq-panel); color:var(--rq-text); font-size:13px; }
+  .rq-select { padding:2px 6px; font-size:12px; }
+  .rq-textarea { width:100%; min-height:140px; padding:10px 12px; border:0; border-radius:0; resize:vertical; font-family:inherit; }
+  .rq-to { padding:6px 12px; font-size:13px; border-bottom:1px solid var(--rq-border); }
+  .rq-foot { display:flex; align-items:center; gap:12px; padding:8px 12px; border-top:1px solid var(--rq-border); background:var(--rq-subtle); flex-wrap:wrap; }
+  .rq-btn { display:inline-flex; align-items:center; font-size:13px; font-weight:500; padding:4px 12px; border-radius:6px;
+            border:1px solid var(--rq-border); background:var(--rq-subtle); color:var(--rq-text); cursor:pointer; text-decoration:none !important; }
+  .rq-btn-primary { background:#1f883d; border-color:#1f883d; color:#fff !important; }
+  .rq-btn[disabled] { opacity:.55; cursor:not-allowed; }
+
+  .rq-msg { border:1px solid var(--rq-border); border-radius:6px; overflow:hidden; background:var(--rq-panel); }
+  .rq-mh { display:flex; align-items:center; gap:8px; padding:6px 12px; background:var(--rq-subtle); border-bottom:1px solid var(--rq-border); font-size:13px; flex-wrap:wrap; }
+  .rq-mh.int { background:var(--rq-warn-bg); border-bottom-color:var(--rq-warn-border); }
+  .rq-mb { padding:10px 12px; font-size:13px; white-space:pre-line; overflow-wrap:anywhere; }
+  .rq-av { width:22px; height:22px; border-radius:50%; background:#ddf4ff; color:#0969da; font-size:10px; font-weight:700;
+           display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; }
+  .rq-av.ours { background:#dafbe1; color:#1a7f37; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="rq">
+  {% if show_next_note %}
+    <div class="rq-note {% if not next.attention %}info{% endif %}">
+      <span style="flex:1">
+        <b>Next: {{ next.label }}</b>
+        {% if next_detail %}<div class="rq-small rq-muted">{{ next_detail }}</div>{% endif %}
+      </span>
+      <form method="post" action="{{ dismiss_url }}">{% csrf_token %}
+        <input type="hidden" name="note" value="{{ next.note_id }}">
+        <button type="submit" class="rq-btn" title="Hide until the next step changes">Dismiss</button>
+      </form>
+    </div>
+  {% endif %}
+
+  <div class="rq-grid">
+    {# ---------- request info ---------- #}
+    <div class="rq-col">
+      <div class="rq-box">
+        <div class="rq-bh">
+          <span>#{{ req.rt_ticket_id }} · {{ types }}</span>
+          <span class="rq-small rq-muted rq-normal">RT {{ req.rt_status|default:"status unknown" }}{% if req.rt_owner %} · owner {{ req.rt_owner }}{% endif %}</span>
+        </div>
+        <div class="rq-bb">
+          <div class="rq-row">
+            <span class="rq-chip {{ status_chip.css }}">{{ status_chip.label }}</span>
+            <span class="rq-chip {% if req.is_private %}rq-chip-priv{% else %}rq-chip-pub{% endif %}">{% if req.is_private %}private{% else %}public{% endif %}</span>
+            {% if opened %}<span class="rq-small rq-muted">opened {{ opened|timesince }} ago</span>{% endif %}
+          </div>
+
+          {% if req.rt_parse_warnings %}
+            <div class="rq-warn">{% for w in req.rt_parse_warnings %}<div>{{ w }}</div>{% endfor %}</div>
+          {% endif %}
+
+          <dl class="rq-kv">
+            <dt>Study</dt>
+            <dd>{% if accession %}<a href="{{ ena_url }}" target="_blank" rel="noopener">{{ accession }}</a>{% for s in secondary_accessions %} <span class="rq-muted">({{ s }})</span>{% endfor %}{% else %}<span class="rq-muted">not given</span>{% endif %}<a class="rq-edit" href="{{ edit_url }}" title="Edit">✎</a></dd>
+            <dt>Type</dt>
+            <dd>{{ types }}<a class="rq-edit" href="{{ edit_url }}" title="Edit">✎</a></dd>
+            <dt>Privacy</dt>
+            <dd>{% if req.is_private %}private{% else %}public{% endif %}<a class="rq-edit" href="{{ edit_url }}" title="Edit">✎</a></dd>
+            <dt>Requester</dt>
+            <dd>{{ req.requester_name|default:"—" }}<a class="rq-edit" href="{{ edit_url }}" title="Edit">✎</a></dd>
+            <dt>Email</dt>
+            <dd>{{ req.requester_email|default:"—" }}<a class="rq-edit" href="{{ edit_url }}" title="Edit">✎</a></dd>
+            <dt>Webin</dt>
+            <dd>{{ req.webin_submitter|default:"—" }}<a class="rq-edit" href="{{ edit_url }}" title="Edit">✎</a></dd>
+            {% if req.rt_merged_ticket_ids %}
+              <dt>Merged</dt>
+              <dd>{% for t in req.rt_merged_ticket_ids %}#{{ t }}{% if not forloop.last %}, {% endif %}{% endfor %}</dd>
+            {% endif %}
+          </dl>
+
+          {% if req.requester_notes %}
+            <details class="rq-box rq-details">
+              <summary>Notes from requester</summary>
+              <div class="rq-bb rq-pre">{{ req.requester_notes }}</div>
+            </details>
+          {% endif %}
+
+          <div class="rq-row"><a class="rq-btn" href="{{ edit_url }}">Edit request</a></div>
+        </div>
+      </div>
+
+      <div class="rq-box">
+        <div class="rq-bh"><span>MGnify</span></div>
+        <div class="rq-bb" style="font-size:13px; gap:2px">
+          {% if mgnify_study %}
+            <div><a href="{{ mgnify_study_url }}">{{ mgnify_study.accession }}</a> · {{ mgnify_study.title }}</div>
+          {% else %}
+            <div>No MGnify study for {{ accession|default:"this request" }} yet</div>
+            <div class="rq-small rq-muted">Created when the first analysis is imported.</div>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    {# ---------- conversation ---------- #}
+    <div class="rq-col">
+      <div class="rq-box" x-data="{ tab: 'reply' }">
+        <div class="rq-tabs">
+          <button type="button" class="rq-tab" :class="tab === 'reply' && 'on'" x-on:click="tab = 'reply'">Reply to requester</button>
+          <button type="button" class="rq-tab" :class="tab === 'comment' && 'on'" x-on:click="tab = 'comment'">Internal comment</button>
+          <span style="flex:1"></span>
+          <select class="rq-select" x-show="tab === 'reply'" disabled title="Email templates come later"><option>Template: none yet</option></select>
+        </div>
+        <div class="rq-to rq-muted" x-show="tab === 'reply'">To <span style="color:var(--rq-text)">{{ req.requester_name|default:"the requester" }}{% if req.requester_email %} &lt;{{ req.requester_email }}&gt;{% endif %}</span></div>
+        <textarea class="rq-textarea" :placeholder="tab === 'reply' ? 'Write a reply to the requester…' : 'Write an internal comment (not sent to the requester)…'"></textarea>
+        <div class="rq-foot">
+          <span class="rq-small rq-muted" style="flex:1">Sending to RT is not connected yet: nothing written here is sent or saved.</span>
+          <label class="rq-small" style="display:flex;gap:6px;align-items:center" x-show="tab === 'reply'"><input type="checkbox" disabled> Resolve ticket</label>
+          <button type="button" class="rq-btn rq-btn-primary" disabled x-text="tab === 'reply' ? 'Send reply' : 'Add comment'">Send reply</button>
+        </div>
+      </div>
+
+      <div class="rq-sect">CONVERSATION <span class="rq-chip rq-chip-gray">{{ messages|length }}</span><span style="flex:1"></span><span class="rq-small rq-normal" style="letter-spacing:0">newest first</span></div>
+
+      {% for m in messages %}
+        <div class="rq-msg">
+          <div class="rq-mh {% if m.is_comment %}int{% endif %}">
+            <span class="rq-av {% if m.is_ours %}ours{% endif %}">{{ m.initials }}</span>
+            <b>{{ m.who }}</b>
+            {% if m.is_comment %}<span class="rq-chip rq-chip-int">internal comment</span>{% else %}<span class="rq-muted">{{ m.verb }}</span>{% endif %}
+            {% if m.sent_at %}<span class="rq-muted" title="{{ m.sent_at }}">· {{ m.sent_at|timesince }} ago</span>{% endif %}
+            {% if m.on_ticket %}<span class="rq-small rq-muted">on merged #{{ m.on_ticket }}</span>{% endif %}
+            <span style="flex:1"></span>
+            {% if m.is_ours %}<span class="rq-small rq-muted">✉ sent</span>{% endif %}
+          </div>
+          <div class="rq-mb">{{ m.text|default:"(no text)" }}</div>
+        </div>
+      {% empty %}
+        <div class="rq-small rq-muted">No messages yet. They appear after the next RT sync.</div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endblock %}

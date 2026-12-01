@@ -62,7 +62,7 @@ class NextAction:
     step: Optional[str] = None
 
     @property
-    def key(self) -> str:
+    def note_id(self) -> str:
         """Identifies this action for "Dismiss": a dismissed note comes back when the action changes."""
         return f"{self.kind.value}|{self.label}"
 

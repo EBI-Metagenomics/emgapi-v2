@@ -131,4 +131,4 @@ def test_dismiss_key_changes_with_action():
     b = NextAction(
         ActionKind.NEXT_STEP, "Assembled — start analysis of TPA study", True
     )
-    assert a.key != b.key
+    assert a.note_id != b.note_id
