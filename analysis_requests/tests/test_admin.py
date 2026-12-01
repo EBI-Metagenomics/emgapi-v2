@@ -20,7 +20,7 @@ def test_admin_pages_load(admin_client):
     )
 
     response = admin_client.get(
-        reverse("admin:analysis_requests_analysisrequest_changelist")
+        reverse("admin:analysis_requests_analysisrequest_changelist"), {"owner": "all"}
     )
     assert response.status_code == 200
     assert "Amplicon analysis: running" in response.content.decode()
@@ -96,7 +96,7 @@ def test_request_page_shows_cards_and_conversation_newest_first(admin_client):
     assert "QUOTED-EARLIER-MESSAGE" not in page  # quoted earlier message dropped
 
     changelist = admin_client.get(
-        reverse("admin:analysis_requests_analysisrequest_changelist")
+        reverse("admin:analysis_requests_analysisrequest_changelist"), {"owner": "all"}
     ).content.decode()
     assert (
         reverse("admin:analysis_requests_analysisrequest_page", args=[req.pk])
@@ -191,7 +191,10 @@ def test_requests_list_groups_open_tickets_by_next_step(admin_client, admin_user
     make(5, status="resolved").requested_analyses.create(analysis_type="amplicon")
 
     url = reverse("admin:analysis_requests_analysisrequest_changelist")
-    page = admin_client.get(url).content.decode()
+    # "Owner: me" is the default, also for a user owning no open tickets (e.g. "admin" locally).
+    assert "0 open tickets you own" in admin_client.get(url).content.decode()
+
+    page = admin_client.get(url, {"owner": "all"}).content.decode()
     assert (
         page.index("Needs action") < page.index("Running") < page.index("Not started")
     )
@@ -203,14 +206,7 @@ def test_requests_list_groups_open_tickets_by_next_step(admin_client, admin_user
         in page
     )
 
-    # "Owner: me" is always offered; a user owning no open tickets starts with all owners.
-    assert '<option value="me" >Owner: me</option>' in page
-    assert (
-        "0 open tickets you own"
-        in admin_client.get(url, {"owner": "me"}).content.decode()
-    )
-
-    # When the user's name is an RT owner, "me" is the default.
+    # With the user's name as an RT owner, the default shows their tickets.
     admin_user.username = "curator"
     admin_user.save()
     page = admin_client.get(url).content.decode()
@@ -322,7 +318,7 @@ def test_ena_card_on_request_page_and_run_checks_button(admin_client, monkeypatc
     assert "Show checks" in page and "Checked" in page
 
     changelist = admin_client.get(
-        reverse("admin:analysis_requests_analysisrequest_changelist")
+        reverse("admin:analysis_requests_analysisrequest_changelist"), {"owner": "all"}
     ).content.decode()
     assert f'href="{page_url}"' in changelist  # the ticket number opens the page
     assert "Run checks<" not in changelist  # no row buttons in the list
@@ -475,7 +471,7 @@ def test_mark_and_stop_waiting_for_ena(admin_client):
     assert "Marked as waiting for ENA." in page and "Stop waiting" in page
     assert "Next: Waiting for ENA since" in page
     listed = admin_client.get(
-        reverse("admin:analysis_requests_analysisrequest_changelist")
+        reverse("admin:analysis_requests_analysisrequest_changelist"), {"owner": "all"}
     ).content.decode()
     assert listed.index("Waiting") < listed.index(">#900701<")
 
