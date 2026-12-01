@@ -52,10 +52,18 @@ class AnalysisRequest(TimeStampedModel):
     )
     rt_owner = models.CharField(max_length=100, blank=True)
     rt_synced_at = models.DateTimeField(null=True, blank=True)
+    rt_parse_warnings = ArrayField(
+        models.TextField(),
+        default=list,
+        blank=True,
+        help_text="Problems found when reading the ticket, e.g. the subject and the form give different studies.",
+    )
 
     # --- What was requested (from the request form) ---
     study_accession = models.CharField(
-        max_length=20, help_text="Study accession as requested (PRJ… or ERP/SRP/DRP…)."
+        max_length=20,
+        blank=True,
+        help_text="Study accession as requested (PRJ… or ERP/SRP/DRP…). Empty if the ticket does not give one.",
     )
     is_private = models.BooleanField(default=False)
     requester_name = models.CharField(max_length=200, blank=True)

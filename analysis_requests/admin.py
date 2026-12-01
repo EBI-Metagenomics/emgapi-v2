@@ -57,6 +57,7 @@ class AnalysisRequestAdmin(ModelAdmin):
                     "rt_status",
                     "rt_owner",
                     "rt_synced_at",
+                    "rt_parse_warnings",
                 ]
             },
         ),
