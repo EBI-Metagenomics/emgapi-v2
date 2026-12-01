@@ -102,7 +102,7 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
               </ul>
             {% endif %}
             {% if s.ok_items %}
-              <ul class="rq-checks" x-show="open" x-cloak>
+              <ul class="rq-checks rq-ok-list" x-show="open" x-cloak>
                 {% for i in s.ok_items %}<li><span class="rq-lv {{ i.level }}">{{ i.mark }}</span><div><b>{{ i.name }}</b> <span class="rq-muted">{% if i.fact %}{{ i.fact }}{% else %}{{ i.text }}{% endif %}</span>{% if i.fact and i.text != i.fact %}<div>{{ i.text }}</div>{% endif %}</div></li>{% endfor %}
               </ul>
             {% endif %}
