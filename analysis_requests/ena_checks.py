@@ -19,8 +19,10 @@ If emgapi's import rules change, change these too.
 from __future__ import annotations
 
 import logging
+import operator
 from collections import Counter
 from dataclasses import asdict, dataclass, field
+from functools import reduce
 from typing import Callable, Optional
 
 from django.conf import settings
@@ -44,6 +46,7 @@ from workflows.ena_utils.ena_policies import (
 )
 from workflows.ena_utils.read_run import ENAReadRunFields, ENAReadRunQuery
 from workflows.ena_utils.requestors import ENAAPIRequest
+from workflows.ena_utils.sample import ENASampleFields, ENASampleQuery
 from workflows.ena_utils.study import ENAStudyFields, ENAStudyQuery
 
 logger = logging.getLogger(__name__)
@@ -116,6 +119,9 @@ class ENAData:
     study_rows: list[dict] = field(default_factory=list)
     runs_by_portal: dict[str, list[dict]] = field(default_factory=dict)
     assemblies: Optional[int] = None  # primary metagenome assemblies, when asked for
+    samples_found: Optional[list[str]] = (
+        None  # the runs' samples found in ENA's sample index (None: not looked up)
+    )
     error: Optional[str] = None
 
 
@@ -620,6 +626,21 @@ def check_import(
             "Checksums",
             f"{len(no_md5)} runs have no FASTQ MD5 checksums ({_sample(no_md5, 4)}).",
         )
+    if data.samples_found is not None:
+        indexed = set(data.samples_found)
+        not_indexed = sorted(
+            {r.get("sample_accession") for r in analysed if r.get("sample_accession")}
+            - indexed
+        )
+        if not_indexed:
+            add(
+                WARN,
+                "Samples",
+                f"{len(not_indexed)} samples are not (yet) in the ENA sample index — runs import without sample "
+                f"metadata until sync_samples_with_ena backfills it ({_sample(not_indexed, 4)}).",
+            )
+        elif analysed:
+            add(OK, "Samples", "all in the ENA sample index")
 
     verb = "assembled" if analysis_type == ASSEMBLY else "analysed"
     add(
@@ -760,6 +781,52 @@ def _get(result, query, fields, portal, auth, limit=None) -> list[dict]:
     return request.get(auth=auth, raise_on_empty=False) or []
 
 
+SAMPLES_PER_QUERY = 100
+
+
+def _indexed_samples(data: ENAData, auth) -> list[str]:
+    """
+    The runs' samples that ENA's sample index knows (as sync_sample_metadata_from_ena looks them up), 100 per query.
+    Only the runs emgapi would fetch are used: the Metagenome portal's, else the ENA portal's.
+    """
+    runs = (
+        data.runs_by_portal.get(ENAPortalDataPortal.METAGENOME)
+        or data.runs_by_portal.get(ENAPortalDataPortal.ENA)
+        or []
+    )
+    wanted = sorted(
+        {r.get("sample_accession") for r in runs if r.get("sample_accession")}
+    )
+    # Private records below the study are only visible in the Metagenome portal.
+    portal = ENAPortalDataPortal.METAGENOME if auth else ENAPortalDataPortal.ENA
+    found: set[str] = set()
+    for i in range(0, len(wanted), SAMPLES_PER_QUERY):
+        chunk = wanted[i : i + SAMPLES_PER_QUERY]
+        query = reduce(
+            operator.or_, [ENASampleQuery(sample_accession=a) for a in chunk]
+        )
+        for row in _get(
+            ENAPortalResultType.SAMPLE,
+            query,
+            [
+                ENASampleFields.SAMPLE_ACCESSION,
+                ENASampleFields.SECONDARY_SAMPLE_ACCESSION,
+            ],
+            portal,
+            auth,
+            limit=0,
+        ):
+            found.update(
+                a
+                for a in (
+                    row.get("sample_accession"),
+                    row.get("secondary_sample_accession"),
+                )
+                if a
+            )
+    return sorted(found)
+
+
 def fetch_ena_data(accession: str, with_assemblies: bool = False) -> ENAData:
     """
     Fetches what the checks need: the study (public, else with the DCC login), its runs from both the Metagenome
@@ -811,6 +878,8 @@ def fetch_ena_data(accession: str, with_assemblies: bool = False) -> ENAData:
                 auth,
                 limit=EMG_CONFIG.ena.portal_max_readruns_to_fetch,
             )
+
+        data.samples_found = _indexed_samples(data, auth)
 
         if with_assemblies:
             # Private records below the study are only visible in the Metagenome portal.

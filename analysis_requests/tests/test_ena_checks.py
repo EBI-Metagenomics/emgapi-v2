@@ -267,6 +267,11 @@ def test_fetch_uses_dcc_login_only_for_private_studies():
     assert {c for c in calls[2:]} == {
         ("read_run", "metagenome", True),
         ("read_run", "ena", True),
+        (
+            "sample",
+            "metagenome",
+            True,
+        ),  # private samples are only visible in the Metagenome portal
     }
     assert len(data.runs_by_portal["metagenome"]) == 1
 
@@ -348,3 +353,50 @@ def test_topic_with_only_information_is_info():
         False,
     )
     assert next(i for i in items if i.name == "Source").level == "info"
+
+
+def test_samples_missing_from_the_ena_index_warn():
+    runs = [run(sample_accession="SAMEA1"), run(sample_accession="SAMEA2")]
+    missing = check_import(study_data(runs, samples_found=["SAMEA1"]), "raw_reads")[0]
+    item = next(i for i in missing if i.name == "Samples")
+    assert (
+        item.level == "warn"
+        and "1 samples are not (yet) in the ENA sample index" in item.text
+        and "SAMEA2" in item.text
+    )
+
+    found = check_import(
+        study_data(runs, samples_found=["SAMEA1", "ERS2", "SAMEA2"]), "raw_reads"
+    )[0]
+    assert next(i for i in found if i.name == "Samples").level == "ok"
+
+    not_looked_up = check_import(study_data(runs), "raw_reads")[0]
+    assert not any(i.name == "Samples" for i in not_looked_up)
+
+
+def test_fetch_looks_samples_up_in_chunks_of_100():
+    queries = []
+    runs = [run(sample_accession=f"SAMEA{n}") for n in range(150)]
+
+    def fake_get(self, auth=None, raise_on_empty=True):
+        kind = self.result.value
+        if kind == "study":
+            return [{"study_accession": "PRJEB1"}]
+        if kind == "read_run":
+            return runs if self.data_portals[0].value == "metagenome" else []
+        if kind == "sample":
+            asked = str(self.query).count("sample_accession=")
+            queries.append((asked, self.data_portals[0].value))
+            return [
+                {"sample_accession": "SAMEA1", "secondary_sample_accession": "ERS1"}
+            ]
+        return []
+
+    with patch("workflows.ena_utils.requestors.ENAAPIRequest.get", fake_get):
+        data = fetch_ena_data("PRJEB1")
+
+    assert queries == [
+        (100, "ena"),
+        (50, "ena"),
+    ]  # public study: ENA portal, 100 samples per query
+    assert data.samples_found == ["ERS1", "SAMEA1"]
