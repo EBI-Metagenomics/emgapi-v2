@@ -8,21 +8,97 @@ from django.contrib import admin, messages
 from django.shortcuts import get_object_or_404, redirect
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
-from django.utils.html import format_html
+from django.utils.html import format_html, format_html_join
 from django.views.decorators.http import require_POST
 from unfold.admin import ModelAdmin, TabularInline
 from unfold.decorators import action, display
 
+from analysis_requests.ena_checks import run_ena_checks
 from analysis_requests.models import AnalysisRequest, RequestedAnalysis, RequestFlowRun
 from analysis_requests.request_page import page_context
 from analysis_requests.requests_list import list_context
 from analysis_requests.rt_sync import sync_queue
 
+VERDICT_LABELS = {
+    "ok": "Checks passed",
+    "warn": "Some checks raised warnings",
+    "fail": "Checks failed",
+}
+LEVEL_MARKS = {"ok": "✓", "info": "i", "warn": "!", "fail": "✗"}
+
+
+def ena_checks_html(checks: dict | None):
+    """The saved check result as a short list: problems first, then passed checks."""
+    if not checks:
+        return "Not checked yet"
+    order = {"fail": 0, "warn": 1, "info": 2, "ok": 3}
+    items = [
+        i
+        for *_, i in sorted(
+            (order.get(i["level"], 4), n, i)
+            for n, i in enumerate(checks.get("items", []))
+        )
+    ]
+    lines = format_html_join(
+        "",
+        "<li>{} <b>{}</b> {}</li>",
+        ((LEVEL_MARKS.get(i["level"], ""), i["name"], i["text"]) for i in items),
+    )
+    other = checks.get("other_types") or []
+    hint = (
+        format_html("<p>This study also has data for: {}</p>", ", ".join(other))
+        if other
+        else ""
+    )
+    return format_html(
+        "<p><b>{}</b> · {} of {} will be used</p><ul>{}</ul>{}",
+        VERDICT_LABELS.get(checks.get("verdict"), checks.get("verdict")),
+        checks.get("eligible", 0),
+        checks.get("total", 0),
+        lines,
+        hint,
+    )
+
+
+def run_checks_with_message(
+    model_admin, http_request, analysis_request: AnalysisRequest
+):
+    if not (analysis_request.study_accession or analysis_request.ena_study_id):
+        model_admin.message_user(
+            http_request,
+            f"{analysis_request}: no study accession to check.",
+            messages.WARNING,
+        )
+        return
+    results = run_ena_checks(analysis_request)
+    summary = (
+        ", ".join(f"{t}: {r.verdict}" for t, r in results.items())
+        or "no analysis type chosen"
+    )
+    level = (
+        messages.ERROR
+        if any(r.verdict == "fail" for r in results.values())
+        else messages.SUCCESS
+    )
+    model_admin.message_user(
+        http_request, f"ENA checks for {analysis_request}: {summary}.", level
+    )
+
 
 class RequestedAnalysisInline(TabularInline):
     model = RequestedAnalysis
     extra = 0
-    fields = ["analysis_type", "assemblies_study_accession", "finished_email_sent_at"]
+    fields = [
+        "analysis_type",
+        "assemblies_study_accession",
+        "finished_email_sent_at",
+        "ena_check_results",
+    ]
+    readonly_fields = ["ena_check_results"]
+
+    @display(description="ENA checks")
+    def ena_check_results(self, obj: RequestedAnalysis):
+        return ena_checks_html(obj.ena_checks) if obj.pk else "—"
 
 
 class RequestFlowRunInline(TabularInline):
@@ -56,8 +132,15 @@ class AnalysisRequestAdmin(ModelAdmin):
         None  # the ticket column links to the request page instead of the edit form
     )
     inlines = [RequestedAnalysisInline]
-    readonly_fields = ["next_step", "created_at", "updated_at"]
-    actions_detail = ["open_request_page"]
+    readonly_fields = [
+        "next_step",
+        "ena_access",
+        "ena_checked_at",
+        "created_at",
+        "updated_at",
+    ]
+    actions = ["run_ena_checks_on_selected"]
+    actions_detail = ["open_request_page", "run_ena_checks_detail"]
     fieldsets = [
         (None, {"fields": ["next_step"]}),
         (
@@ -88,6 +171,7 @@ class AnalysisRequestAdmin(ModelAdmin):
             },
         ),
         ("Linked records", {"fields": ["ena_study", "study", "biome"]}),
+        ("ENA", {"fields": ["ena_access", "ena_checked_at"]}),
         ("Waiting", {"fields": ["blocked_on", "blocked_since", "blocked_note"]}),
         (
             "Conversation",
@@ -229,6 +313,19 @@ class AnalysisRequestAdmin(ModelAdmin):
             return "—"
         return obj.next_action().label
 
+    @admin.action(description="Run ENA checks on selected requests")
+    def run_ena_checks_on_selected(self, request, queryset):
+        for analysis_request in queryset:
+            run_checks_with_message(self, request, analysis_request)
+
+    @action(description="Run ENA checks", url_path="run-ena-checks", icon="fact_check")
+    def run_ena_checks_detail(self, request, object_id):
+        analysis_request = get_object_or_404(AnalysisRequest, pk=object_id)
+        run_checks_with_message(self, request, analysis_request)
+        return redirect(
+            reverse("admin:analysis_requests_analysisrequest_change", args=[object_id])
+        )
+
 
 @admin.register(RequestedAnalysis)
 class RequestedAnalysisAdmin(ModelAdmin):
@@ -236,6 +333,12 @@ class RequestedAnalysisAdmin(ModelAdmin):
     list_filter = ["analysis_type"]
     search_fields = ["=request__rt_ticket_id", "request__study_accession"]
     inlines = [RequestFlowRunInline]
+    readonly_fields = ["ena_check_results", "ena_checked_at"]
+    exclude = ["ena_checks"]
+
+    @display(description="ENA checks")
+    def ena_check_results(self, obj: RequestedAnalysis):
+        return ena_checks_html(obj.ena_checks) if obj.pk else "—"
 
     @display(description="Next")
     def next_step(self, obj: RequestedAnalysis):

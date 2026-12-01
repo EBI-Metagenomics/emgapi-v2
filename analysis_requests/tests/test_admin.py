@@ -241,3 +241,38 @@ def test_sync_rt_queue_button(admin_client, monkeypatch, settings):
     assert (
         "RT synced: 1 new, 2 updated, 0 not analysis requests, 1 failed (#4)." in page
     )
+
+
+@pytest.mark.django_db
+def test_run_ena_checks_button_and_bulk_action(admin_client, monkeypatch):
+    from analysis_requests import ena_checks
+    from analysis_requests.tests.test_ena_checks import run, study_data
+
+    monkeypatch.setattr(
+        ena_checks,
+        "fetch_ena_data",
+        lambda acc, with_assemblies=False: study_data([run()]),
+    )
+    req = AnalysisRequest.objects.create(rt_ticket_id=900202, study_accession="PRJEB1")
+    req.requested_analyses.create(analysis_type="raw_reads")
+
+    response = admin_client.get(
+        reverse(
+            "admin:analysis_requests_analysisrequest_run_ena_checks_detail",
+            args=[req.pk],
+        ),
+        follow=True,
+    )
+    assert response.status_code == 200
+    page = response.content.decode()
+    assert "ENA checks for #900202 · PRJEB1: raw_reads: ok." in page
+    assert "Checks passed" in page  # results shown on the page
+
+    response = admin_client.post(
+        reverse("admin:analysis_requests_analysisrequest_changelist"),
+        {"action": "run_ena_checks_on_selected", "_selected_action": [req.pk]},
+        follow=True,
+    )
+    assert (
+        "ENA checks for #900202 · PRJEB1: raw_reads: ok." in response.content.decode()
+    )

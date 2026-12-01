@@ -35,6 +35,11 @@ class AnalysisRequest(TimeStampedModel):
         ENA = "ena", "ENA helpdesk"
         REQUESTER = "requester", "Requester"
 
+    class ENAAccess(models.TextChoices):
+        PUBLIC = "public", "Public"
+        PRIVATE = "private", "Private (DCC login)"
+        NOT_FOUND = "not_found", "Not found"
+
     # --- RT ---
     rt_ticket_id = models.PositiveIntegerField(
         unique=True,
@@ -88,6 +93,15 @@ class AnalysisRequest(TimeStampedModel):
         help_text="MGnify study, once it exists.",
     )
     biome = models.ForeignKey(Biome, on_delete=models.SET_NULL, null=True, blank=True)
+
+    # --- ENA checks (analysis_requests.ena_checks); results per analysis type are on RequestedAnalysis ---
+    ena_access = models.CharField(
+        max_length=20,
+        choices=ENAAccess.choices,
+        blank=True,
+        help_text="How the study was found in ENA at the last check.",
+    )
+    ena_checked_at = models.DateTimeField(null=True, blank=True)
 
     # --- Waiting on someone else (backlog item 4) ---
     blocked_on = models.CharField(
@@ -235,6 +249,12 @@ class RequestedAnalysis(TimeStampedModel):
         "or the study with existing assemblies.",
     )
     finished_email_sent_at = models.DateTimeField(null=True, blank=True)
+    ena_checks = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="Last ENA check for this type: verdict, items, runs eligible, suggestions.",
+    )
+    ena_checked_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["created_at"]
