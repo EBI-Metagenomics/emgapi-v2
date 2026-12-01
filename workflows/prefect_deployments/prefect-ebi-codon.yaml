@@ -471,7 +471,7 @@ deployments:
   description: |-
     Find the assembly analyses with annotations imported whose proteins are not in the MGYP database yet,
     and start one chunk flow for each chunk of up to EMG_PROTEINS__INGESTION_CHUNK_SIZE analyses of one study. It does not wait for the chunks.
-    The trigger starts it when the results sync of an assembly analysis batch completes. Run it by hand to ingest existing analyses, of all studies or of one.
+    run_assembly_batch starts it once it has synced the batch's results. Run it by hand to ingest existing analyses, of all studies or of one. Both do nothing unless the Prefect variable protein_ingestion_enabled is true.
   entrypoint: workflows/flows/proteins/ingest_assembly_proteins.py:ingest_assembly_proteins
   parameters: {}
   concurrency_limit: 1
@@ -481,17 +481,6 @@ deployments:
       cpu: 1
       memory: 4
       time_limit: 2
-  triggers:
-    # Starts the protein ingestion when the results sync of an assembly analysis batch completes.
-    # The flow finds the pending analyses itself, so it needs no parameters from the event.
-    # Matched on the flow, not its deployment: run_assembly_batch runs it as a subflow, which has no deployment.
-    # Enabled at cutover, with the schedules below.
-    - type: event
-      enabled: false
-      expect: ["prefect.flow-run.Completed"]
-      match_related:
-        prefect.resource.role: flow
-        prefect.resource.name: copy-assembly-batch-results
 
 - name: ingest_assembly_proteins_chunk_deployment
   description: |-

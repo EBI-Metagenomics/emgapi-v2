@@ -1,4 +1,4 @@
-from prefect import get_run_logger
+from prefect import get_client, get_run_logger
 from prefect.deployments import run_deployment
 
 from activate_django_first import EMG_CONFIG
@@ -11,6 +11,19 @@ from workflows.prefect_utils.flows_utils import django_db_task as task
 CHUNK_DEPLOYMENT = (
     "ingest-assembly-proteins-chunk/ingest_assembly_proteins_chunk_deployment"
 )
+INGESTION_SWITCH = "protein_ingestion_enabled"
+
+
+def protein_ingestion_enabled() -> bool:
+    """Whether the Prefect variable protein_ingestion_enabled is true. Off if it is not set."""
+    # Filtered, not read by name: the client retries a 404, the answer for a variable that is not set.
+    with get_client(sync_client=True) as client:
+        response = client.request(
+            "POST",
+            "/variables/filter",
+            json={"variables": {"name": {"any_": [INGESTION_SWITCH]}}},
+        )
+    return any(variable["value"] is True for variable in response.json())
 
 
 class IngestionFailed(Exception):
@@ -26,13 +39,20 @@ def ingest_analysis_task(analysis_accession: str) -> IngestionResult:
 def ingest_assembly_proteins(study_accession: str | None = None) -> int:
     """Finds the pending assembly analyses, and starts one chunk flow for each chunk. Does not wait.
 
-    A Prefect trigger starts it when the results sync of an assembly analysis batch completes.
+    run_assembly_batch starts it once it has synced the batch's results.
     Run it by hand to ingest existing analyses, of all studies or of one.
+    It does nothing unless the Prefect variable protein_ingestion_enabled is true.
 
     :param study_accession: An MGYS accession, to ingest only its analyses.
     :return: The number of chunks started.
     """
     logger = get_run_logger()
+    # Checked here too, for a listing started by hand, or queued before the ingestion was switched off.
+    if not protein_ingestion_enabled():
+        logger.info(
+            f"Protein ingestion is off: the Prefect variable {INGESTION_SWITCH} is not true"
+        )
+        return 0
     pending = assembly_analyses.find_pending_analyses(study_accession)
     chunks = assembly_analyses.chunk_by_study(
         pending, EMG_CONFIG.proteins.ingestion_chunk_size

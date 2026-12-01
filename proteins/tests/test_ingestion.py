@@ -5,6 +5,8 @@ from unittest.mock import patch
 
 import pytest
 from django.conf import settings
+from prefect import get_client
+from prefect.client.schemas.actions import VariableCreate, VariableUpdate
 
 from analyses.models import Analysis
 from proteins.accessioning.predicted_genes import InvalidInput
@@ -89,6 +91,7 @@ def test_listing_flow_starts_one_chunk_flow_for_each_chunk(monkeypatch):
         make_analysis(b, "ERZ3")
     ]
     monkeypatch.setattr(flows.EMG_CONFIG.proteins, "ingestion_chunk_size", 2)
+    monkeypatch.setattr(flows, "protein_ingestion_enabled", lambda: True)
     with patch.object(flows, "run_deployment") as run_deployment:
         assert flows.ingest_assembly_proteins() == 3
     assert [
@@ -99,6 +102,31 @@ def test_listing_flow_starts_one_chunk_flow_for_each_chunk(monkeypatch):
         [listed[2].accession],
         [listed[3].accession],
     ]
+
+
+@pytest.mark.usefixtures("prefect_harness")
+def test_listing_flow_starts_nothing_while_ingestion_is_off():
+    make_analysis(make_study("PRJ1"), "ERZ1")
+    with patch.object(flows, "run_deployment") as run_deployment:
+        assert flows.ingest_assembly_proteins() == 0
+    run_deployment.assert_not_called()
+
+
+@pytest.mark.usefixtures("prefect_harness")
+def test_ingestion_is_on_only_while_the_variable_is_true():
+    assert not flows.protein_ingestion_enabled()
+    with get_client(sync_client=True) as client:
+        client.create_variable(VariableCreate(name=flows.INGESTION_SWITCH, value=True))
+        try:
+            assert flows.protein_ingestion_enabled()
+            for value in (False, "true"):
+                client.update_variable(
+                    VariableUpdate(name=flows.INGESTION_SWITCH, value=value)
+                )
+                assert not flows.protein_ingestion_enabled()
+        finally:
+            client.delete_variable_by_name(flows.INGESTION_SWITCH)
+    assert not flows.protein_ingestion_enabled()
 
 
 @pytest.mark.usefixtures("prefect_harness")

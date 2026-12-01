@@ -4,7 +4,7 @@ Gives an MGYP accession to every protein of the assemblies, and keeps all protei
 
 Proteins belong to an assembly analysis. The unit is an **assembly proteins** record: the proteins of one assembly (ERZ), for one assembly analysis (MGYA), predicted by one version (`major.minor`) of the source pipeline. Every record has an MGYA. Study, biome and privacy flags come through the MGYA.
 
-The source is the pipeline that called the genes. Today it is always `assembly_analysis`: ASA calls the genes, and protein ingestion reads the outputs of annotated analyses, new ones by trigger, old ones by hand. `gene_calling` is reserved for gene calling before ASA, which is not built yet. Each source has its own version numbers, so the source is part of the record's key.
+The source is the pipeline that called the genes. Today it is always `assembly_analysis`: ASA calls the genes, and protein ingestion reads the outputs of annotated analyses, new ones when their batch ends, old ones by hand. `gene_calling` is reserved for gene calling before ASA, which is not built yet. Each source has its own version numbers, so the source is part of the record's key.
 
 ## Parts
 
@@ -39,6 +39,8 @@ The source is the pipeline that called the genes. Today it is always `assembly_a
 | `EMG_PROTEINS__DUCKDB_MEMORY_LIMIT` | The memory limit of DuckDB when it sorts, `32GB`. DuckDB goes over it, so keep it about half of the job memory. |
 | `EMG_PROTEINS__INGESTION_CHUNK_SIZE` | Analyses in one chunk flow run, `50`. |
 
+The Prefect variable `protein_ingestion_enabled` switches the protein ingestion on. It is off unless its value is `true`, the JSON value, and off when the variable does not exist: `run_assembly_batch` then starts no listing, and the listing does nothing, even when run by hand. Both read it when they check, so a batch that is already running sees a change. `ingest_analysis_proteins` ignores it. Set it in the Prefect UI's Variables page. `prefect variable set` reads the variable by name first, so while it does not exist the command waits on the client's retries of a 404: run it with `PREFECT_CLIENT_RETRY_EXTRA_CODES=0`.
+
 | Role | Used by |
 |---|---|
 | `proteindb_owner` | `mgyp_schema.sql`, `build_mgyp_database` |
@@ -57,13 +59,13 @@ The source is the pipeline that called the genes. Today it is always `assembly_a
 
 | Deployment | Start | Does |
 |---|---|---|
-| `ingest_assembly_proteins_deployment` | Trigger on the completion of the `copy_assembly_batch_results` flow, which `run_assembly_batch` runs at its end, or by hand | Lists the pending analyses (state `ANALYSIS_ANNOTATIONS_IMPORTED`, a pipeline version with gene-caller rules, no assembly proteins record yet, the lowest id of each ERZ and version), and starts one chunk flow for each chunk of one study. Does not wait. |
+| `ingest_assembly_proteins_deployment` | `run_assembly_batch`, once it has synced the batch's results, or by hand. Only while the Prefect variable `protein_ingestion_enabled` is `true` | Lists the pending analyses (state `ANALYSIS_ANNOTATIONS_IMPORTED`, a pipeline version with gene-caller rules, no assembly proteins record yet, the lowest id of each ERZ and version), and starts one chunk flow for each chunk of one study. Does not wait. |
 | `ingest_assembly_proteins_chunk_deployment` | Started by the flow above | Ingests each analysis of the chunk. A failed analysis does not stop the others. |
 | `ingest_analysis_proteins_deployment` | By hand | Ingests one MGYA, or every annotated analysis of one ERZ, of a pipeline version with gene-caller rules. |
 | `update_protein_dataset_deployment` | 02:00 UTC | Publishes the staged rows in the protein dataset, reads the publication back, syncs its files, and backs up the catalogue to `backups/`, keeping the last 7, before it deletes the rows from staging. Holds the lake from start to end: a run that finds it held changes nothing and ends as `Skipped`. A run that fails is retried once, 30 minutes later. |
 | `check_proteins_status_deployment` | 08:00 UTC | Logs the state, and fails if any check fails. |
 
-The schedules and the trigger are inactive until cutover.
+The schedules are inactive until cutover, and the protein ingestion is off until the Prefect variable `protein_ingestion_enabled` is set to `true`, after the migration.
 
 `check_proteins_status` logs the state, with every dataset update started in the last day, and each failed check. Run the deployment by hand to see the state now. The checks fail when:
 
@@ -92,10 +94,10 @@ The schedules and the trigger are inactive until cutover.
 | The dataset update logs "withholding the records of N MGYAs", and the check reports MGYAs in neither emgapi-v2 nor MGnify v1 | Those MGYAs of the MGYP database are in neither emgapi-v2 nor MGnify v1, so releases publish none of their proteins. Find out why the analyses were deleted, and restore them: the next update puts them back. |
 | The check reports that no MGYA's metadata is from MGnify v1 | The import of the legacy studies into emgapi-v2 is complete. Delete `v1/analyses.parquet` from the protein dataset. |
 | A file of the protein dataset is lost or corrupted | Restore it from the file system's backups. Files are never changed after they are written. |
-| The MGYP database lost commits that the dataset update has not read | No publication has those MGYPs, but someone could have seen them, so they must never be given again. Disable the trigger of `ingest_assembly_proteins_deployment`, and wait until no ingestion run is pending or running. As `proteindb_owner`, skip 10⁸ ids: `SELECT setval('proteindb.protein_id_seq', last_value + 100000000) FROM proteindb.protein_id_seq`. Enable the trigger again and run `ingest_assembly_proteins` once: it finds the records that were lost. |
+| The MGYP database lost commits that the dataset update has not read | No publication has those MGYPs, but someone could have seen them, so they must never be given again. Set the Prefect variable `protein_ingestion_enabled` to `false`, and wait until no ingestion run is pending or running. As `proteindb_owner`, skip 10⁸ ids: `SELECT setval('proteindb.protein_id_seq', last_value + 100000000) FROM proteindb.protein_id_seq`. Set it to `true` again and run `ingest_assembly_proteins` once: it finds the records that were lost. |
 | The MGYP database is lost | Restore it from the PostgreSQL backups. Unless the restore is known to have lost no commits, continue as for lost commits, above. |
 | A dataset update fails with "The protein dataset is ahead of the MGYP database" | The restored database is older than the last done dataset update, so it lost MGYPs that the protein dataset already has. Stop the protein ingestion, because it could give new MGYPs to those proteins. Restore to a later point if you can. If you cannot, rebuild it from the protein dataset, as below. |
-| The MGYP database is lost, and cannot be restored | Rebuild it from the protein dataset. Disable the trigger of `ingest_assembly_proteins_deployment`, and wait until no ingestion run is pending or running. As `proteindb_owner`, drop the schema (`DROP SCHEMA proteindb CASCADE`), apply `mgyp_schema.sql` again, and run `python manage.py build_mgyp_database --dsn "host=H dbname=D user=proteindb_owner options='-c search_path=proteindb'" --rebuild`. The lost database could have given MGYPs that no publication carries, so protein ids start at the protein dataset's highest plus 10⁸. If a restored database's `protein_id_seq` is higher, or the loss is known to be smaller, give the first id with `--protein-id-start N`. The command refuses an N at or below the protein dataset's highest id. Enable the trigger again and run `ingest_assembly_proteins_deployment` once: the analyses whose records were lost are pending again, and get new MGYPs. |
+| The MGYP database is lost, and cannot be restored | Rebuild it from the protein dataset. Set the Prefect variable `protein_ingestion_enabled` to `false`, and wait until no ingestion run is pending or running. As `proteindb_owner`, drop the schema (`DROP SCHEMA proteindb CASCADE`), apply `mgyp_schema.sql` again, and run `python manage.py build_mgyp_database --dsn "host=H dbname=D user=proteindb_owner options='-c search_path=proteindb'" --rebuild`. The lost database could have given MGYPs that no publication carries, so protein ids start at the protein dataset's highest plus 10⁸. If a restored database's `protein_id_seq` is higher, or the loss is known to be smaller, give the first id with `--protein-id-start N`. The command refuses an N at or below the protein dataset's highest id. Set it to `true` again and run `ingest_assembly_proteins_deployment` once: the analyses whose records were lost are pending again, and get new MGYPs. |
 
 ### Only one writer
 
