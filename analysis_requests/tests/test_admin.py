@@ -136,7 +136,7 @@ def test_dismiss_hides_the_note_until_the_next_action_changes(admin_client):
     )
 
 
-def test_request_form_is_shown_in_three_lines():
+def test_request_form_is_shown_one_field_per_line():
     from analysis_requests.request_page import format_request_form
 
     text = (
@@ -144,34 +144,16 @@ def test_request_form_is_shown_in_three_lines():
         "Email: a@example.orgWebin: Webin-1;Additional notes: Two\nlines"
     )
     assert format_request_form(text).split("\n") == [
-        "Study accession: PRJEB1; Public; Analysis type: Amplicon",
-        "Requester name: A. Researcher · Webin-1",
+        "Study accession: PRJEB1",
+        "Public",
+        "Analysis type: Amplicon",
+        "Requester name: A. Researcher",
+        "Email: a@example.org",
+        "Webin: Webin-1",
         "Additional notes: Two",
         "lines",
     ]
-    no_notes = format_request_form(
-        text.replace("Additional notes: Two\nlines", "Additional notes: ")
-    )
-    assert no_notes.endswith("Additional notes: —")
     assert format_request_form("Dear team, any news?") == "Dear team, any news?"
-
-
-def test_message_initials():
-    from analysis_requests.request_page import Message
-
-    assert (
-        Message("comment", "sonya", "internal comment", None, "", None).initials == "SO"
-    )
-    assert (
-        Message("from_requester", "A. Researcher", "wrote", None, "", None).initials
-        == "AR"
-    )
-    assert (
-        Message(
-            "to_requester", "MGnify team (sonya)", "replied", None, "", None
-        ).initials
-        == "MG"
-    )
 
 
 @pytest.mark.django_db

@@ -8,6 +8,7 @@ with the reply / internal comment box on top. ENA checks and Prefect cards come 
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
@@ -19,7 +20,7 @@ from django.urls import reverse
 from analysis_requests.email_templates import TEMPLATES, default_template, render
 from analysis_requests.models import AnalysisRequest, RequestedAnalysis, RequestMessage
 from analysis_requests.next_action import ActionKind, ListGroup, NextAction
-from analysis_requests.rt_parsing import parse_request_form, strip_quoted
+from analysis_requests.rt_parsing import FORM_LABELS, parse_request_form, strip_quoted
 
 # One explaining line under the "Next: …" title (as in the extension's NEXT_DETAIL).
 NEXT_DETAIL = {
@@ -45,23 +46,16 @@ GROUP_CHIPS = {
 
 
 def format_request_form(text: str) -> str:
-    """
-    The web form arrives as one line ("Study accession: X;Public;…"). Shown in three lines, as in the mockups:
-    study, privacy and type; requester and Webin; notes. Other messages are shown as they are.
-    """
-    form = parse_request_form(text)
-    if not form.recognised:
+    """The web form arrives as one line ("Study accession: X;Public;…"): one field per line, if it is the form."""
+    if not parse_request_form(text).recognised:
         return text.strip()
-    first = [f"Study accession: {form.accession or form.mgys or '—'}"]
-    if form.privacy:
-        first.append(form.privacy.capitalize())
-    first.append(f"Analysis type: {form.analysis_type or '—'}")
-    second = f"Requester name: {form.requester_name or '—'}" + (
-        f" · {form.webin}" if form.webin else ""
-    )
-    return "\n".join(
-        ["; ".join(first), second, f"Additional notes: {form.notes.strip() or '—'}"]
-    )
+    labels = "|".join(label.replace(" ", r"\s+") for label in FORM_LABELS)
+    text = re.sub(rf"(?=(?:{labels})\s*:)", "\n", text)  # a new line before each label
+    text = re.sub(r"[ \t]*;[ \t]*\n", "\n", text)  # no ";" left at line ends
+    text = re.sub(
+        r";[ \t]*(Public|Private)[ \t]*\n", r"\n\1\n", text
+    )  # privacy on its own line
+    return text.strip()
 
 
 VERDICT_TITLES = {
@@ -278,10 +272,8 @@ class Message:
     def initials(self) -> str:
         if self.is_ours:
             return "MG"
-        words = [w for w in self.who.replace(".", " ").split() if w[:1].isalpha()]
-        if len(words) == 1:  # a user name such as "sonya": SO
-            return words[0][:2].upper()
-        return "".join(w[0] for w in words[:2]).upper() or "?"
+        letters = [p[0] for p in self.who.replace(".", " ").split() if p[:1].isalpha()]
+        return "".join(letters[:2]).upper() or "?"
 
 
 def _message(m: RequestMessage, request: AnalysisRequest) -> Message:
@@ -289,11 +281,7 @@ def _message(m: RequestMessage, request: AnalysisRequest) -> Message:
     if m.kind == RequestMessage.Kind.TO_REQUESTER:
         who, verb, text = (
             f"MGnify team ({m.author})" if m.author else "MGnify team",
-            (
-                f"replied by email to {request.requester_name}"
-                if request.requester_name
-                else "replied by email"
-            ),
+            "replied by email",
             strip_quoted(m.content),
         )
     elif m.kind == RequestMessage.Kind.COMMENT:
@@ -305,7 +293,7 @@ def _message(m: RequestMessage, request: AnalysisRequest) -> Message:
     elif m.kind == RequestMessage.Kind.REQUEST:
         who, verb, text = (
             requester,
-            "wrote",
+            "opened the request",
             format_request_form(m.content),
         )
     else:
