@@ -603,3 +603,20 @@ def test_ena_card_says_when_ena_could_not_be_read(admin_client):
     assert "ENA did not answer in time" in page
     assert "The results below are from the last time ENA answered." in page
     assert "All checks passed" in page
+
+
+@pytest.mark.django_db
+def test_header_says_mixed_analysis_type_for_several_types(admin_client):
+    req = AnalysisRequest.objects.create(rt_ticket_id=901201, study_accession="PRJEB1")
+    req.requested_analyses.create(analysis_type="raw_reads")
+    url = reverse("admin:analysis_requests_analysisrequest_page", args=[req.pk])
+    assert (
+        "#901201 · Raw-reads analysis</span>" in admin_client.get(url).content.decode()
+    )
+
+    req.requested_analyses.create(analysis_type="assembly")
+    page = admin_client.get(url).content.decode()
+    assert "#901201 · Mixed analysis type</span>" in page
+    assert (
+        "Raw-reads analysis + Assembly + analysis" in page
+    )  # still listed in the Type row

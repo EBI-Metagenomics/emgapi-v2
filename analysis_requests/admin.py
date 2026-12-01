@@ -310,7 +310,7 @@ class AnalysisRequestAdmin(ModelAdmin):
             {
                 **self.admin_site.each_context(request),
                 **context,
-                "title": f"{context['types']} · #{analysis_request.rt_ticket_id}",
+                "title": f"{context['header_type']} · #{analysis_request.rt_ticket_id}",
                 "opts": self.model._meta,
                 "original": analysis_request,
                 "send_url": reverse(

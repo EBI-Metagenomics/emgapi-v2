@@ -327,6 +327,8 @@ def page_context(request: AnalysisRequest) -> dict:
     return {
         "req": request,
         "types": types,
+        # The header names one type; with several, the Type row lists them.
+        "header_type": "Mixed analysis type" if len(analyses) > 1 else types,
         "next": action,
         "next_detail": detail,
         "show_next_note": show_note,
