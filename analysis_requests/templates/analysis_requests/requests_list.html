@@ -38,7 +38,7 @@ next step. The ticket number opens the request page (nothing runs from the list)
   <form method="get" class="rq-head">
     <h1>Requests</h1>
     <select name="owner" class="rq-filter rq-caret bg-none" onchange="this.form.submit()" aria-label="Owner">
-      {% if filters.me %}<option value="me" {% if filters.owner == "me" %}selected{% endif %}>Owner: me</option>{% endif %}
+      <option value="me" {% if filters.owner == "me" %}selected{% endif %}>Owner: me</option>
       <option value="all" {% if filters.owner == "all" %}selected{% endif %}>Owner: all</option>
       {% for o in filters.owners %}{% if o != filters.me %}<option value="{{ o }}" {% if filters.owner == o %}selected{% endif %}>Owner: {{ o }}</option>{% endif %}{% endfor %}
     </select>

@@ -72,10 +72,12 @@ class Filters:
 
 
 def read_filters(params, username: str, owners: list[str]) -> Filters:
-    me = username if username in owners else ""
-    owner = params.get("owner") or (ME if me else ALL)
-    if owner == ME and not me:
-        owner = ALL
+    """
+    "me" is the RT owner with the logged-in user's name (RT and admin user names are the same, except on local test
+    setups). It is the default when that user owns open tickets; otherwise the list starts with all owners.
+    """
+    me = username
+    owner = params.get("owner") or (ME if me in owners else ALL)
     return Filters(
         owner=owner,
         type=params.get("type") or ALL,

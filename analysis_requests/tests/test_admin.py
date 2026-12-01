@@ -203,7 +203,14 @@ def test_requests_list_groups_open_tickets_by_next_step(admin_client, admin_user
         in page
     )
 
-    # Owner: "me" exists only when the user's name is an RT owner; then it is the default.
+    # "Owner: me" is always offered; a user owning no open tickets starts with all owners.
+    assert '<option value="me" >Owner: me</option>' in page
+    assert (
+        "0 open tickets you own"
+        in admin_client.get(url, {"owner": "me"}).content.decode()
+    )
+
+    # When the user's name is an RT owner, "me" is the default.
     admin_user.username = "curator"
     admin_user.save()
     page = admin_client.get(url).content.decode()
