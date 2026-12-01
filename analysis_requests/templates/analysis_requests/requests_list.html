@@ -1,0 +1,96 @@
+{% extends "admin/base.html" %}
+{% comment %}
+Requests list, as the agreed RT Helper design: open tickets grouped by what they need, one row per ticket with its
+next step. The button on a row opens the request page (nothing runs from the list).
+{% endcomment %}
+
+{% block extrastyle %}
+{{ block.super }}
+{% include "analysis_requests/_styles.html" %}
+<style>
+  .rq-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:6px; }
+  .rq-head h1 { font-size:26px; font-weight:600; margin:0; flex:1; }
+  .rq-filter { border:1px solid var(--rq-border); border-radius:6px; background:var(--rq-subtle); color:var(--rq-text);
+               font-size:14px; font-weight:500; padding:5px 10px; max-width:230px; }
+  .rq-sub { color:var(--rq-muted); margin-bottom:16px; }
+  .rq-table { width:100%; border-collapse:collapse; background:var(--rq-panel); }
+  .rq-tablebox { border:1px solid var(--rq-border); border-radius:6px; overflow-x:auto; }
+  .rq-table th { text-align:left; font-weight:600; color:var(--rq-muted); padding:10px 12px; background:var(--rq-subtle);
+                 border-bottom:1px solid var(--rq-border); white-space:nowrap; }
+  .rq-table td { padding:10px 12px; border-bottom:1px solid var(--rq-border); white-space:nowrap; }
+  .rq-table tr:last-child td { border-bottom:0; }
+  .rq-table tr.rq-group td { background:var(--rq-subtle); font-size:13px; font-weight:600; letter-spacing:.06em;
+                             color:var(--rq-muted); text-transform:uppercase; padding:8px 20px; }
+  .rq-icon { width:22px; height:22px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center;
+             font-size:12px; font-weight:700; border:1px solid var(--rq-border); color:var(--rq-muted); }
+  .rq-icon.fail { color:#d1242f; background:#ffebe9; border-color:#ff818266; }
+  .rq-icon.next { color:#9a6700; background:#fff8c5; border-color:#d4a72c66; }
+  .rq-icon.run { color:#0969da; background:#ddf4ff; border-color:#54aeff66; }
+  .rq-icon.done { color:#8250df; background:#fbefff; border-color:#c297ff66; }
+  .rq-label { font-weight:600; }
+  .rq-label.fail { color:#d1242f; }
+  .dark .rq-icon.fail, .dark .rq-label.fail { color:#f85149; }
+  .rq-table td.rq-right { text-align:right; }
+  .rq a.rq-btn { color:var(--rq-text); }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="rq">
+  <form method="get" class="rq-head">
+    <h1>Requests</h1>
+    <select name="owner" class="rq-filter" onchange="this.form.submit()" aria-label="Owner">
+      {% if filters.me %}<option value="me" {% if filters.owner == "me" %}selected{% endif %}>Owner: me</option>{% endif %}
+      <option value="all" {% if filters.owner == "all" %}selected{% endif %}>Owner: all</option>
+      {% for o in filters.owners %}{% if o != filters.me %}<option value="{{ o }}" {% if filters.owner == o %}selected{% endif %}>Owner: {{ o }}</option>{% endif %}{% endfor %}
+    </select>
+    <select name="type" class="rq-filter" onchange="this.form.submit()" aria-label="Type">
+      <option value="all">Type: all</option>
+      {% for value, label in type_choices %}<option value="{{ value }}" {% if filters.type == value %}selected{% endif %}>Type: {{ label }}</option>{% endfor %}
+    </select>
+    <select name="privacy" class="rq-filter" onchange="this.form.submit()" aria-label="Privacy">
+      <option value="all">Privacy: all</option>
+      <option value="public" {% if filters.privacy == "public" %}selected{% endif %}>Privacy: public</option>
+      <option value="private" {% if filters.privacy == "private" %}selected{% endif %}>Privacy: private</option>
+    </select>
+    <button type="submit" form="rq-sync" class="rq-filter" title="Read every open ticket of the requests queue from RT (read-only)">Sync RT queue</button>
+  </form>
+  <form id="rq-sync" method="post" action="{{ sync_url }}">{% csrf_token %}</form>
+
+  <div class="rq-sub">
+    {{ count }} open ticket{{ count|pluralize }}{{ whose }}
+    · {% if synced_at %}RT synced {{ synced_at|timesince }} ago{% else %}RT not synced yet{% endif %}
+    · <a href="{{ table_url }}">Table view</a>
+  </div>
+
+  <div class="rq-tablebox">
+    <table class="rq-table">
+      <thead>
+        <tr><th style="width:44px"></th><th>Status</th><th>Ticket</th><th>Study</th><th>Type</th><th>Requester</th><th>Privacy</th><th>Last activity</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for group in groups %}
+          <tr class="rq-group"><td colspan="9">{{ group.title }} <span class="rq-chip {{ group.css }}" style="letter-spacing:0">{{ group.rows|length }}</span></td></tr>
+          {% for row in group.rows %}
+            <tr>
+              <td style="padding-left:20px"><span class="rq-icon {{ row.icon_css }}">{{ row.icon }}</span></td>
+              <td><span class="rq-label {% if row.icon_css == 'fail' %}fail{% endif %}">{{ row.action.label }}</span></td>
+              <td><a href="{{ row.page_url }}">#{{ row.request.rt_ticket_id }}</a></td>
+              <td>{{ row.request.study_accession|default:"—" }}</td>
+              <td>{{ row.types }}</td>
+              <td>{{ row.request.requester_name|default:"—" }}</td>
+              <td><span class="rq-chip {% if row.request.is_private %}rq-chip-priv{% else %}rq-chip-pub{% endif %}">{% if row.request.is_private %}private{% else %}public{% endif %}</span></td>
+              <td class="rq-muted">{% if row.last_activity %}{{ row.last_activity|timesince }} ago{% endif %}</td>
+              <td class="rq-right">{% if row.button %}<a class="rq-btn" href="{{ row.button.1 }}">{{ row.button.0 }}</a>{% endif %}</td>
+            </tr>
+          {% endfor %}
+        {% empty %}
+          <tr><td colspan="9" class="rq-muted" style="padding:20px">No open requests{% if filters.owner != "all" or filters.type != "all" or filters.privacy != "all" %} with these filters{% endif %}. Sync the RT queue to fetch new tickets.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <p class="rq-muted rq-small" style="margin-top:12px">The button on the right is the next step; it opens the request page at that card (nothing runs from the list).</p>
+</div>
+{% endblock %}

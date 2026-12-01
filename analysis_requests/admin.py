@@ -3,7 +3,8 @@ Admin for analysis requests. Each request has a page laid out like the agreed RT
 (`request_page.py` + `templates/analysis_requests/request_page.html`); the standard form is used to edit.
 """
 
-from django.contrib import admin
+from django.conf import settings
+from django.contrib import admin, messages
 from django.shortcuts import get_object_or_404, redirect
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
@@ -14,6 +15,8 @@ from unfold.decorators import action, display
 
 from analysis_requests.models import AnalysisRequest, RequestedAnalysis, RequestFlowRun
 from analysis_requests.request_page import page_context
+from analysis_requests.requests_list import list_context
+from analysis_requests.rt_sync import sync_queue
 
 
 class RequestedAnalysisInline(TabularInline):
@@ -111,6 +114,16 @@ class AnalysisRequestAdmin(ModelAdmin):
         view = self.admin_site.admin_view
         return [
             path(
+                "table/",
+                view(self.table_view),
+                name="analysis_requests_analysisrequest_table",
+            ),
+            path(
+                "sync-rt/",
+                view(require_POST(self.sync_rt_queue)),
+                name="analysis_requests_analysisrequest_sync_rt",
+            ),
+            path(
                 "<int:pk>/page/",
                 view(self.request_page),
                 name="analysis_requests_analysisrequest_page",
@@ -121,6 +134,48 @@ class AnalysisRequestAdmin(ModelAdmin):
                 name="analysis_requests_analysisrequest_dismiss_next",
             ),
         ] + super().get_urls()
+
+    def changelist_view(self, request, extra_context=None):
+        """The grouped requests list (agreed design). POSTs (bulk actions) still go to the standard changelist."""
+        if request.method != "GET":
+            return super().changelist_view(request, extra_context)
+        return TemplateResponse(
+            request,
+            "analysis_requests/requests_list.html",
+            {
+                **self.admin_site.each_context(request),
+                **list_context(request.GET, request.user.get_username()),
+                "title": "Requests",
+                "opts": self.model._meta,
+                "sync_url": reverse("admin:analysis_requests_analysisrequest_sync_rt"),
+                "table_url": reverse("admin:analysis_requests_analysisrequest_table"),
+            },
+        )
+
+    def table_view(self, request):
+        """The standard Unfold table, for search, sorting and bulk actions."""
+        return super().changelist_view(request)
+
+    def sync_rt_queue(self, request):
+        """Reads every open ticket of the requests queue from RT (read-only towards RT)."""
+        if not settings.EMG_CONFIG.rt.token:
+            self.message_user(
+                request,
+                "RT sync needs an RT token: set EMG_RT__TOKEN for the app.",
+                messages.ERROR,
+            )
+        else:
+            result = sync_queue()
+            failed = ", ".join(f"#{t}" for t in result.failed)
+            self.message_user(
+                request,
+                f"RT synced: {len(result.created)} new, {len(result.updated)} updated, "
+                f"{len(result.skipped)} not analysis requests, {len(result.failed)} failed"
+                + (f" ({failed})" if failed else "")
+                + ".",
+                messages.WARNING if result.failed else messages.SUCCESS,
+            )
+        return redirect("admin:analysis_requests_analysisrequest_changelist")
 
     def request_page(self, request, pk):
         analysis_request = get_object_or_404(

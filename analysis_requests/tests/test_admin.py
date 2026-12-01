@@ -9,7 +9,7 @@ from analysis_requests.models import AnalysisRequest, RequestFlowRun
 @pytest.mark.django_db
 def test_admin_pages_load(admin_client):
     req = AnalysisRequest.objects.create(
-        rt_ticket_id=900201, study_accession="PRJEB70011"
+        rt_ticket_id=900201, study_accession="PRJEB70011", rt_status="open"
     )
     amplicon = req.requested_analyses.create(analysis_type="amplicon")
     RequestFlowRun.objects.create(
@@ -153,3 +153,91 @@ def test_request_form_is_shown_one_field_per_line():
         "lines",
     ]
     assert format_request_form("Dear team, any news?") == "Dear team, any news?"
+
+
+@pytest.mark.django_db
+def test_requests_list_groups_open_tickets_by_next_step(admin_client, admin_user):
+    def make(ticket, owner="curator", status="open", private=False, **kw):
+        req = AnalysisRequest.objects.create(
+            rt_ticket_id=ticket,
+            study_accession=f"PRJEB{ticket}",
+            rt_owner=owner,
+            rt_status=status,
+            is_private=private,
+            requester_name=f"Requester {ticket}",
+            **kw,
+        )
+        return req
+
+    failed = make(1)
+    a = failed.requested_analyses.create(analysis_type="assembly")
+    RequestFlowRun.objects.create(
+        requested_analysis=a,
+        step="assemble",
+        flow_run_id=uuid.uuid4(),
+        state_type="CANCELLED",
+    )
+    running = make(2, private=True)
+    r = running.requested_analyses.create(analysis_type="raw_reads")
+    RequestFlowRun.objects.create(
+        requested_analysis=r,
+        step="raw_reads",
+        flow_run_id=uuid.uuid4(),
+        state_type="RUNNING",
+    )
+    make(3).requested_analyses.create(analysis_type="amplicon")  # not started
+    make(4, owner="someone-else").requested_analyses.create(analysis_type="amplicon")
+    make(5, status="resolved").requested_analyses.create(analysis_type="amplicon")
+
+    url = reverse("admin:analysis_requests_analysisrequest_changelist")
+    page = admin_client.get(url).content.decode()
+    assert (
+        page.index("Needs action") < page.index("Running") < page.index("Not started")
+    )
+    assert "Assembly: cancelled" in page and "Raw-reads analysis: running" in page
+    assert ">#5<" not in page  # resolved tickets are not listed
+    assert "4 open tickets" in page
+    assert (
+        reverse("admin:analysis_requests_analysisrequest_page", args=[failed.pk])
+        in page
+    )
+
+    # Owner: "me" exists only when the user's name is an RT owner; then it is the default.
+    admin_user.username = "curator"
+    admin_user.save()
+    page = admin_client.get(url).content.decode()
+    assert "3 open tickets you own" in page and ">#4<" not in page
+    assert "4 open tickets" in admin_client.get(url, {"owner": "all"}).content.decode()
+    assert (
+        "1 open ticket you own"
+        in admin_client.get(url, {"privacy": "private"}).content.decode()
+    )
+    assert (
+        "1 open ticket you own"
+        in admin_client.get(url, {"type": "assembly"}).content.decode()
+    )
+
+    # The standard table is still there, for search and bulk actions.
+    table = admin_client.get(reverse("admin:analysis_requests_analysisrequest_table"))
+    assert table.status_code == 200
+
+
+@pytest.mark.django_db
+def test_sync_rt_queue_button(admin_client, monkeypatch, settings):
+    from analysis_requests.rt_sync import SyncResult
+
+    url = reverse("admin:analysis_requests_analysisrequest_sync_rt")
+    assert admin_client.get(url).status_code == 405  # POST only
+
+    monkeypatch.setattr(settings.EMG_CONFIG.rt, "token", None)
+    assert "needs an RT token" in admin_client.post(url, follow=True).content.decode()
+
+    monkeypatch.setattr(settings.EMG_CONFIG.rt, "token", "fake-token-for-test")
+    monkeypatch.setattr(
+        "analysis_requests.admin.sync_queue",
+        lambda: SyncResult(created=[1], updated=[2, 3], failed=[4]),
+    )
+    page = admin_client.post(url, follow=True).content.decode()
+    assert (
+        "RT synced: 1 new, 2 updated, 0 not analysis requests, 1 failed (#4)." in page
+    )

@@ -221,7 +221,7 @@ def request_next_action(
     :param analysis_actions: (type label, next action) per analysis type of the request.
     """
     if has_new_requester_email:
-        return NextAction(ActionKind.REPLY, "New email from requester — reply", True)
+        return NextAction(ActionKind.REPLY, "Reply to requester", True)
 
     if blocked_on:
         who = {"ena": "ENA", "requester": "requester"}.get(blocked_on, blocked_on)
