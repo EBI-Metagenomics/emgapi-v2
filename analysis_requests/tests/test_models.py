@@ -160,3 +160,21 @@ def test_flow_run_link(monkeypatch):
         run.prefect_link
         == f"https://prefect.example.com/runs/flow-run/{run.flow_run_id}"
     )
+
+
+@pytest.mark.django_db
+def test_stored_batch_progress_is_used_for_the_next_action():
+    req = make_request()
+    assembly = req.requested_analyses.create(analysis_type="assembly")
+    add_run(assembly, "assemble", "COMPLETED")
+    add_run(assembly, "assembly_analysis", "COMPLETED")
+    assert req.next_action().label == "Assembly analysis: batches running"
+
+    assembly.assembly_batches = {
+        "total": 4,
+        "completed": 4,
+        "done": True,
+        "any_failed": False,
+    }
+    assembly.save()
+    assert req.next_action().kind == ActionKind.FINALIZE
