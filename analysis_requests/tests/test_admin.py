@@ -567,3 +567,17 @@ def test_page_runs_the_ena_checks_itself_when_never_checked(admin_client, monkey
     )  # checked once (even if ENA could not be read): never again on its own
     req.save()
     assert 'id="rq-ena-auto"' not in admin_client.get(page_url).content.decode()
+
+
+def test_ago_shows_only_the_largest_unit():
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from analysis_requests.templatetags.request_tags import ago
+
+    now = timezone.now()
+    assert ago(now - timedelta(days=4, hours=20)) == "4\xa0days ago"
+    assert ago(now - timedelta(days=70)) == "2\xa0months ago"
+    assert ago(now - timedelta(hours=3, minutes=5)) == "3\xa0hours ago"
+    assert ago(None) == ""

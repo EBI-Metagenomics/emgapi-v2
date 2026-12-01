@@ -1,4 +1,5 @@
 {% extends "admin/base.html" %}
+{% load request_tags %}
 {% comment %}
 Request page, laid out as the agreed RT Helper mockup (P1): "Next: …" note on top, request info left,
 conversation right (reply / comment box on top, newest first). ENA checks and Prefect cards come later.
@@ -36,7 +37,7 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
           <div class="rq-row">
             <span class="rq-chip {{ status_chip.css }}">{{ status_chip.label }}</span>
             <span class="rq-chip {% if req.is_private %}rq-chip-priv{% else %}rq-chip-pub{% endif %}">{% if req.is_private %}private{% else %}public{% endif %}</span>
-            {% if opened %}<span class="rq-small rq-muted">opened {{ opened|timesince }} ago</span>{% endif %}
+            {% if opened %}<span class="rq-small rq-muted">opened {{ opened|ago }}</span>{% endif %}
           </div>
 
           {% if req.rt_parse_warnings %}
@@ -113,7 +114,7 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
               <div class="rq-muted">{% if accession %}Not checked yet. Use ↻ Run checks to check the study in ENA.{% else %}No study accession to check.{% endif %}</div>
             {% endif %}
           {% endfor %}
-          {% if ena.checked_at %}<div class="rq-small rq-muted">Checked {{ ena.checked_at|timesince }} ago</div>{% endif %}
+          {% if ena.checked_at %}<div class="rq-small rq-muted">Checked {{ ena.checked_at|ago }}</div>{% endif %}
           {% if ena.privacy_fix %}
             <div class="rq-note" style="margin:0;padding:8px 12px">
               <span style="flex:1">The request says <b>{{ ena.privacy_fix.requested }}</b>, but the study is <b>{{ ena.privacy_fix.in_ena }}</b> in ENA.</span>
@@ -198,7 +199,7 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
             <span class="rq-av {% if m.is_ours %}ours{% endif %}">{{ m.initials }}</span>
             <b>{{ m.who }}</b>
             {% if m.is_comment %}<span class="rq-chip rq-chip-int">internal comment</span>{% else %}<span class="rq-muted">{{ m.verb }}</span>{% endif %}
-            {% if m.sent_at %}<span class="rq-muted" title="{{ m.sent_at }}">· {{ m.sent_at|timesince }} ago</span>{% endif %}
+            {% if m.sent_at %}<span class="rq-muted" title="{{ m.sent_at }}">· {{ m.sent_at|ago }}</span>{% endif %}
             {% if m.on_ticket %}<span class="rq-small rq-muted">on merged #{{ m.on_ticket }}</span>{% endif %}
             <span style="flex:1"></span>
             {% if m.is_ours %}<span class="rq-small rq-muted">✉ sent</span>{% endif %}
