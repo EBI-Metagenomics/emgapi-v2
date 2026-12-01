@@ -31,7 +31,7 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
       <div class="rq-box">
         <div class="rq-bh">
           <span>#{{ req.rt_ticket_id }} · {{ header_type }}</span>
-          <span class="rq-small rq-muted rq-normal"><a href="{{ edit_url }}" x-on:click.prevent="editOpen = true">Edit</a> · RT {{ req.rt_status|default:"status unknown" }}{% if req.rt_owner %} · owner {{ req.rt_owner }}{% endif %}</span>
+          <span class="rq-small rq-muted rq-normal"><a href="{{ edit_url }}" x-on:click.prevent="editOpen = true">Edit</a>{% if req.rt_owner %} · owner {{ req.rt_owner }}{% endif %}</span>
         </div>
         <div class="rq-bb">
           <div class="rq-row">
