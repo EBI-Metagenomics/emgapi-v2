@@ -126,6 +126,10 @@ def ena_card(request: AnalysisRequest, analyses) -> dict:
         "run_url": reverse(
             "admin:analysis_requests_analysisrequest_run_ena_checks", args=[request.pk]
         ),
+        # Never checked: the page runs the checks itself when it opens (read-only towards ENA).
+        "auto_run": not request.ena_checked_at
+        and bool(request.study_accession or request.ena_study_id)
+        and bool(analyses),
         "privacy_fix": privacy_fix(request),
         "waiting": request.blocked_on == AnalysisRequest.BlockedOn.ENA,
         "waiting_since": request.blocked_since,

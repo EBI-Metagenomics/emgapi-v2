@@ -107,7 +107,11 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
               </details>
             {% endif %}
           {% empty %}
-            <div class="rq-muted">{% if accession %}Not checked yet. Use ↻ Run checks to check the study in ENA.{% else %}No study accession to check.{% endif %}</div>
+            {% if ena.auto_run %}
+              <div class="rq-muted" id="rq-ena-auto" data-url="{{ ena.run_url }}">Checking the study in ENA…</div>
+            {% else %}
+              <div class="rq-muted">{% if accession %}Not checked yet. Use ↻ Run checks to check the study in ENA.{% else %}No study accession to check.{% endif %}</div>
+            {% endif %}
           {% endfor %}
           {% if ena.checked_at %}<div class="rq-small rq-muted">Checked {{ ena.checked_at|timesince }} ago</div>{% endif %}
           {% if ena.privacy_fix %}
@@ -220,5 +224,16 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
     if (filled) html = html.replace(filled, (m, pre, v) => pre + '<mark class="rq-hl-filled">' + v + '</mark>');
     return html + '\n';  // keeps the last empty line the same height as in the text box
   }
+</script>
+<script>
+  // First visit of a request never checked in ENA: run the checks now, then show the results.
+  (function () {
+    const box = document.getElementById('rq-ena-auto');
+    if (!box) return;
+    const token = document.querySelector('input[name=csrfmiddlewaretoken]');
+    fetch(box.dataset.url, { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRFToken': token ? token.value : '' } })
+      .then(r => { if (r.ok) { location.reload(); } else { box.textContent = 'Could not run the ENA checks. Use ↻ to try again.'; } })
+      .catch(() => { box.textContent = 'Could not run the ENA checks. Use ↻ to try again.'; });
+  })();
 </script>
 {% endblock %}

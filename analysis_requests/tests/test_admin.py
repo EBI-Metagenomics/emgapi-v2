@@ -301,7 +301,7 @@ def test_ena_card_on_request_page_and_run_checks_button(admin_client, monkeypatc
     page_url = reverse("admin:analysis_requests_analysisrequest_page", args=[req.pk])
 
     before = admin_client.get(page_url).content.decode()
-    assert "ENA checks" in before and "Not checked yet" in before
+    assert "ENA checks" in before and "Checking the study in ENA" in before
 
     run_url = reverse(
         "admin:analysis_requests_analysisrequest_run_ena_checks", args=[req.pk]
@@ -540,3 +540,30 @@ def test_change_privacy_in_one_click(admin_client):
     admin_client.post(url, {"privacy": "secret"})  # anything else is ignored
     req.refresh_from_db()
     assert req.is_private is False
+
+
+@pytest.mark.django_db
+def test_page_runs_the_ena_checks_itself_when_never_checked(admin_client, monkeypatch):
+    from django.utils import timezone
+
+    req = AnalysisRequest.objects.create(rt_ticket_id=900901, study_accession="PRJEB1")
+    page_url = reverse("admin:analysis_requests_analysisrequest_page", args=[req.pk])
+    run_url = reverse(
+        "admin:analysis_requests_analysisrequest_run_ena_checks", args=[req.pk]
+    )
+
+    # No analysis type yet: nothing to check against.
+    assert 'id="rq-ena-auto"' not in admin_client.get(page_url).content.decode()
+
+    req.requested_analyses.create(analysis_type="amplicon")
+    page = admin_client.get(page_url).content.decode()
+    assert (
+        f'id="rq-ena-auto" data-url="{run_url}"' in page
+        and "Checking the study in ENA" in page
+    )
+
+    req.ena_checked_at = (
+        timezone.now()
+    )  # checked once (even if ENA could not be read): never again on its own
+    req.save()
+    assert 'id="rq-ena-auto"' not in admin_client.get(page_url).content.decode()
