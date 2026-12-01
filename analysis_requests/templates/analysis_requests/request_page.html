@@ -131,11 +131,14 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
     <div class="rq-col" id="conversation">
       {{ composer.texts|json_script:"rq-template-texts" }}
       {{ composer.resolve|json_script:"rq-template-resolve" }}
+      {{ composer.highlights|json_script:"rq-template-highlights" }}
       <form class="rq-box" method="post" action="{{ send_url }}"
             x-data="{ tab: 'reply', tpl: '{{ composer.suggested }}', reply: '', comment: '', resolve: false,
                       texts: JSON.parse(document.getElementById('rq-template-texts').textContent),
                       resolves: JSON.parse(document.getElementById('rq-template-resolve').textContent),
-                      pick() { this.reply = this.texts[this.tpl] || ''; this.resolve = !!this.resolves[this.tpl]; } }"
+                      values: JSON.parse(document.getElementById('rq-template-highlights').textContent),
+                      pick() { this.reply = this.texts[this.tpl] || ''; this.resolve = !!this.resolves[this.tpl]; },
+                      marked() { return rqHighlight(this.reply, this.values); } }"
             x-init="pick()"
             x-on:submit="if (!confirm(tab === 'reply' ? 'Send this reply by email to {{ req.requester_email|default:"the requester"|escapejs }} through RT?' : 'Add this internal comment to RT ticket #{{ req.rt_ticket_id }}?')) $event.preventDefault()">
         {% csrf_token %}
@@ -153,10 +156,14 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
           </select>
         </div>
         <div class="rq-to rq-muted" x-show="tab === 'reply'">To <span style="color:var(--rq-text)">{{ req.requester_name|default:"the requester" }}{% if req.requester_email %} &lt;{{ req.requester_email }}&gt;{% endif %}</span> · RT emails the ticket's requestors</div>
-        <textarea class="rq-textarea" name="text" x-show="tab === 'reply'" x-model="reply" :disabled="tab !== 'reply'" rows="12" placeholder="Write a reply to the requester…"></textarea>
+        <div class="rq-hl-wrap" x-show="tab === 'reply'">
+          <div class="rq-hl-layer" aria-hidden="true" x-ref="layer" x-html="marked()"></div>
+          <textarea class="rq-textarea rq-hl-input" name="text" x-model="reply" :disabled="tab !== 'reply'" rows="12"
+                    x-on:scroll="$refs.layer.scrollTop = $event.target.scrollTop" placeholder="Write a reply to the requester…"></textarea>
+        </div>
         <textarea class="rq-textarea" name="text" x-show="tab === 'comment'" x-model="comment" :disabled="tab !== 'comment'" placeholder="Write an internal comment (not sent to the requester)…"></textarea>
         <div class="rq-foot">
-          <span class="rq-small rq-muted" style="flex:1" x-show="tab === 'reply'">Values in [[…]] are unknown: fill them in before sending.</span>
+          <span class="rq-small rq-muted" style="flex:1" x-show="tab === 'reply'"><mark class="rq-hl-filled">Highlighted</mark> values come from the request · <mark class="rq-hl-missing">[[…]]</mark> are unknown: fill them in before sending.</span>
           <span class="rq-small rq-muted" style="flex:1" x-show="tab === 'comment'">Only visible to the team in RT.</span>
           <label class="rq-small" style="display:flex;gap:6px;align-items:center" x-show="tab === 'reply'"><input type="checkbox" name="resolve" value="1" x-model="resolve"> Resolve ticket</label>
           <button type="submit" class="rq-btn rq-btn-primary" x-text="tab === 'reply' ? 'Send reply' : 'Add comment'">Send reply</button>
@@ -184,4 +191,18 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
     </div>
   </div>
 </div>
+<script>
+  // Marks for the reply box's highlight layer: filled-in values (blue) and [[…]] gaps (yellow).
+  // The text is escaped first, so only these <mark> tags are HTML.
+  function rqHighlight(text, values) {
+    const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    let html = esc(text || '');
+    const parts = (values || []).map(v => esc(String(v))).filter(Boolean).map(reEsc);
+    const filled = parts.length ? new RegExp('(^|[^\\w])(' + parts.join('|') + ')(?![\\w])', 'g') : null;
+    html = html.replace(/\[\[[^\]\n]*\]\]/g, m => '<mark class="rq-hl-missing">' + m + '</mark>');
+    if (filled) html = html.replace(filled, (m, pre, v) => pre + '<mark class="rq-hl-filled">' + v + '</mark>');
+    return html + '\n';  // keeps the last empty line the same height as in the text box
+  }
+</script>
 {% endblock %}

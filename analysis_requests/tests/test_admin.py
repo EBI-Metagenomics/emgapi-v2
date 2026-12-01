@@ -366,6 +366,16 @@ def test_reply_box_suggests_a_filled_template_and_sends_on_post(
         )[0]
     )
     assert texts["confirm-private-amplicon"].startswith("Dear A. Researcher,")
+    highlights = json.loads(
+        page.split('id="rq-template-highlights" type="application/json">')[1].split(
+            "</script>"
+        )[0]
+    )
+    assert highlights == [
+        "A. Researcher",
+        "PRJEB1",
+    ]  # filled values, longest first, for the highlight layer
+    assert "rqHighlight" in page
 
     sent = []
     monkeypatch.setattr(

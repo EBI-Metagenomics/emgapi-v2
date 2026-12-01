@@ -54,6 +54,8 @@
   .rq-sect { font-size:12px; font-weight:600; letter-spacing:.06em; color:var(--rq-muted); display:flex; gap:8px; align-items:center; }
   .rq-tabs { display:flex; align-items:center; padding:0 8px; background:var(--rq-subtle); border-bottom:1px solid var(--rq-border); }
   .rq-tab { font-size:14px; padding:8px 14px; color:var(--rq-muted); border-bottom:2px solid transparent; margin-bottom:-1px; cursor:pointer; background:none; }
+  .rq-tab { white-space:nowrap; flex-shrink:0; }
+  .rq-tabs .rq-select { min-width:0; max-width:100%; flex-shrink:1; text-overflow:ellipsis; }
   .rq-tab.on { color:var(--rq-text); font-weight:600; border-bottom-color:#fd8c73; }
   .rq-select, .rq-textarea { border:1px solid var(--rq-border); border-radius:6px; background:var(--rq-panel); color:var(--rq-text); font-size:13px; }
   .rq-select { padding:2px 6px; font-size:12px; }
@@ -88,4 +90,15 @@
   .rq-showchecks summary { cursor:pointer; color:var(--rq-link); font-size:13px; list-style:none; }
   .rq-showchecks summary::-webkit-details-marker { display:none; }
   .rq-showchecks[open] summary { margin-bottom:8px; }
+  /* Reply box highlights: a layer behind a transparent text box, showing the same text with marks. */
+  .rq-hl-wrap { position:relative; background:var(--rq-panel); }
+  .rq-hl-layer, .rq-hl-input { font-family:inherit; font-size:13px; line-height:20px; padding:10px 12px; margin:0;
+                               white-space:pre-wrap; overflow-wrap:break-word; word-break:normal; letter-spacing:normal; box-sizing:border-box; }
+  .rq-hl-layer { position:absolute; inset:0; overflow:hidden; color:transparent; pointer-events:none; }
+  .rq-hl-input { position:relative; display:block; background:transparent !important; min-height:240px; }
+  .rq-hl-layer mark { color:transparent; border-radius:3px; }
+  mark.rq-hl-filled { background:#ddf4ff; color:inherit; border-radius:3px; padding:0 1px; }
+  mark.rq-hl-missing { background:#fff8c5; color:inherit; border-radius:3px; padding:0 1px; outline:1px solid #d4a72c66; }
+  .rq-hl-layer mark.rq-hl-filled, .rq-hl-layer mark.rq-hl-missing { color:transparent; padding:0; }
+  .dark mark.rq-hl-filled { background:#388bfd33; } .dark mark.rq-hl-missing { background:#bb800933; }
 </style>

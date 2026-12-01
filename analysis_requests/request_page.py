@@ -176,6 +176,16 @@ def composer(request: AnalysisRequest, analyses, action: NextAction) -> dict:
     return {
         "groups": groups,
         "texts": {t_id: render(t_id, values) for t_id in TEMPLATES},
+        # Filled-in values, highlighted in the reply box wherever they appear (as whole words).
+        "highlights": sorted(
+            {
+                str(v)
+                for v in values.values()
+                if v not in (None, "") and len(str(v)) >= 2
+            },
+            key=len,
+            reverse=True,
+        ),
         "resolve": {t.id: t.resolve for t in TEMPLATES.values()},
         "suggested": default_template(first_type, request.is_private, stage),
     }
