@@ -17,9 +17,6 @@ from analysis_requests.models import AnalysisRequest, RequestedAnalysis
 from analysis_requests.next_action import URGENCY, ActionKind, ListGroup, NextAction
 from analysis_requests.rt_sync import OPEN_STATUSES
 
-# Open in RT, or not read from RT yet (e.g. imported from the extension): RT status unknown.
-LISTED_STATUSES = [*OPEN_STATUSES, ""]
-
 GROUP_ORDER = [
     ListGroup.NEEDS_ACTION,
     ListGroup.WAITING,
@@ -102,7 +99,7 @@ def read_filters(params, username: str, owners: list[str]) -> Filters:
 
 
 def open_requests(filters: Filters) -> QuerySet:
-    qs = AnalysisRequest.objects.filter(rt_status__in=LISTED_STATUSES)
+    qs = AnalysisRequest.objects.filter(rt_status__in=OPEN_STATUSES)
     owner = filters.me if filters.owner == ME else filters.owner
     if owner != ALL:
         qs = qs.filter(rt_owner=owner)
@@ -189,7 +186,7 @@ def list_context(params, username: str) -> dict:
     owners = sorted(
         o
         for o in set(
-            AnalysisRequest.objects.filter(rt_status__in=LISTED_STATUSES).values_list(
+            AnalysisRequest.objects.filter(rt_status__in=OPEN_STATUSES).values_list(
                 "rt_owner", flat=True
             )
         )
