@@ -475,7 +475,7 @@ class DarwinCoreArchiveConfig(BaseModel):
 
 class RequestTrackerConfig(BaseModel):
     rt_requests_queue: str = Field("emg_queue")
-    url: AnyHttpUrl = Field("https://example.org/REST/2.0/")
+    url: AnyHttpUrl = Field("https://helpdesk.ebi.ac.uk/REST/2.0/")
     token: str = Field(None)
 
 
