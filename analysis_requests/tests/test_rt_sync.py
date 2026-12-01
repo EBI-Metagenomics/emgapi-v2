@@ -245,9 +245,13 @@ class FakeSession:
         self.pages = pages
         self.calls = []
 
-    def get(self, url, params):
-        self.calls.append((url, params))
-        return FakeResponse(self.pages[(url.rsplit("/2.0/", 1)[1], params["page"])])
+    def request(self, method, url, params, json=None):
+        self.calls.append((method, url, params, json))
+        path = url.rsplit("/2.0/", 1)[1]
+        # Pages not given in a test are empty (e.g. no bulk answer: the per-message fallback is used).
+        return FakeResponse(
+            self.pages.get((path, params["page"]), {"pages": 1, "items": []})
+        )
 
 
 class FakeClient:
@@ -431,3 +435,60 @@ def test_content_that_is_not_base64_is_kept_as_it_is():
         _decode_content(raw) == raw
     )  # was turned into noise by a lenient base64 decode
     assert _decode_content(b64("é")) == "é"
+
+
+def test_message_texts_come_from_one_bulk_request_per_ticket():
+    pages = {
+        ("ticket/1/history", 1): {
+            "pages": 1,
+            "items": [
+                {
+                    "id": "11",
+                    "Type": "Create",
+                    "Created": "2026-11-30T09:00:00Z",
+                    "ObjectId": "1",
+                },
+                {
+                    "id": "12",
+                    "Type": "Comment",
+                    "Created": "2026-11-30T10:00:00Z",
+                    "ObjectId": "1",
+                },
+                {
+                    "id": "13",
+                    "Type": "Status",
+                    "Created": "2026-11-30T11:00:00Z",
+                    "ObjectId": "1",
+                },
+            ],
+        },
+        ("ticket/1/attachments", 1): {
+            "pages": 1,
+            "items": [
+                {
+                    "TransactionId": {"type": "transaction", "id": "11"},
+                    "ContentType": "text/plain",
+                    "Content": b64("the form"),
+                },
+                {
+                    "TransactionId": "12",
+                    "ContentType": "text/html",
+                    "Content": b64("<p>a comment</p>"),
+                },
+            ],
+        },
+    }
+    client = FakeClient(pages)
+    history = RestRTSource(client=client, queue="q").history(1)
+
+    assert [t.content for t in history] == ["the form", "a comment", ""]
+    requested = [
+        (method, url.rsplit("/2.0/", 1)[1]) for method, url, *_ in client.session.calls
+    ]
+    assert requested == [
+        ("POST", "ticket/1/attachments"),
+        ("GET", "ticket/1/history"),
+    ]  # no per-message requests
+    assert client.session.calls[0][3] == [
+        {"field": "Filename", "operator": "IS", "value": ""}
+    ]  # bodies only

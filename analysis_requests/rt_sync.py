@@ -137,6 +137,9 @@ class RestRTSource:
         )
 
     def history(self, ticket_id: int) -> list[Transaction]:
+        texts = self._ticket_texts(
+            ticket_id
+        )  # every message body of the ticket in one request
         out = []
         for item in self._paged(
             f"ticket/{ticket_id}/history",
@@ -144,6 +147,10 @@ class RestRTSource:
         ):
             tx_type = item.get("Type") or ""
             tx_id = int(item["id"])
+            content = ""
+            if tx_type in TYPES_WITH_CONTENT:
+                # Fallback per message, should a message be missing from the bulk answer.
+                content = texts[tx_id] if tx_id in texts else self._text(tx_id)
             out.append(
                 Transaction(
                     id=tx_id,
@@ -151,39 +158,42 @@ class RestRTSource:
                     type=tx_type,
                     created=_datetime(item.get("Created")),
                     creator=_name(item.get("Creator")),
-                    content=self._text(tx_id) if tx_type in TYPES_WITH_CONTENT else "",
+                    content=content,
                 )
             )
         return out
 
+    def _ticket_texts(self, ticket_id: int) -> dict[int, str]:
+        """Message text per transaction id, from all the ticket's message bodies (attached files left out)."""
+        parts: dict[int, dict[str, str]] = {}
+        for att in self._paged(
+            f"ticket/{ticket_id}/attachments",
+            {"fields": "ContentType,Content,TransactionId"},
+            json_filter=MESSAGE_BODIES_ONLY,
+        ):
+            tx_id = int(_name(att.get("TransactionId")) or 0)
+            if tx_id:
+                _add_part(parts.setdefault(tx_id, {}), att)
+        return {tx_id: _part_text(p) for tx_id, p in parts.items()}
+
     def _text(self, transaction_id: int) -> str:
-        """The message text: the plain-text part, else the HTML part converted to text."""
-        parts = {}
+        """The message text of one transaction."""
+        found: dict[str, str] = {}
         for att in self._paged(
             f"transaction/{transaction_id}/attachments",
             {"fields": "ContentType,Content"},
         ):
-            content_type = str(att.get("ContentType", "")).split(";")[0].strip().lower()
-            if (
-                content_type in ("text/plain", "text/html")
-                and att.get("Content")
-                and content_type not in parts
-            ):
-                parts[content_type] = _decode_content(att["Content"])
-        if "text/plain" in parts:
-            text = parts["text/plain"]
-        elif "text/html" in parts:
-            text = html_to_text(parts["text/html"])
-        else:
-            text = ""
-        return text.replace("\x00", "")  # PostgreSQL text cannot hold NUL bytes
+            _add_part(found, att)
+        return _part_text(found)
 
-    def _paged(self, selector: str, params: dict) -> Iterator[dict]:
+    def _paged(self, selector: str, params: dict, json_filter=None) -> Iterator[dict]:
         page = 1
         while True:
-            response = self.client.session.get(
+            response = self.client.session.request(
+                "POST" if json_filter is not None else "GET",
                 f"{self.client.url}{selector}",
                 params={**params, "page": page, "per_page": 100},
+                json=json_filter,
             )
             response.raise_for_status()
             data = response.json()
@@ -191,6 +201,32 @@ class RestRTSource:
             if page >= int(data.get("pages") or 1):
                 return
             page += 1
+
+
+# Attachments with no file name: the message bodies (an RT REST 2.0 search filter, read-only).
+MESSAGE_BODIES_ONLY = [{"field": "Filename", "operator": "IS", "value": ""}]
+
+
+def _add_part(parts: dict[str, str], att: dict):
+    """Keeps the first text/plain and text/html part of a message."""
+    content_type = str(att.get("ContentType", "")).split(";")[0].strip().lower()
+    if (
+        content_type in ("text/plain", "text/html")
+        and att.get("Content")
+        and content_type not in parts
+    ):
+        parts[content_type] = _decode_content(att["Content"])
+
+
+def _part_text(parts: dict[str, str]) -> str:
+    """The plain-text part, else the HTML part converted to text."""
+    if "text/plain" in parts:
+        text = parts["text/plain"]
+    elif "text/html" in parts:
+        text = html_to_text(parts["text/html"])
+    else:
+        text = ""
+    return text.replace("\x00", "")  # PostgreSQL text cannot hold NUL bytes
 
 
 # --- Sync ----------------------------------------------------------------------------------
