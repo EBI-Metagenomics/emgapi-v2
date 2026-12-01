@@ -197,7 +197,7 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
       {% for m in conversation %}
         <div class="rq-msg">
           <div class="rq-mh {% if m.is_comment %}int{% endif %}">
-            <span class="rq-av {% if m.is_ours %}ours{% endif %}">{{ m.initials }}</span>
+            <span class="rq-av {% if m.is_ours %}ours{% elif m.is_comment %}int{% endif %}">{{ m.initials }}</span>
             <b>{{ m.who }}</b>
             {% if m.is_comment %}<span class="rq-chip rq-chip-int">internal comment</span>{% else %}<span class="rq-muted">{{ m.verb }}</span>{% endif %}
             {% if m.sent_at %}<span class="rq-muted" title="{{ m.sent_at }}">· {{ m.sent_at|ago }}</span>{% endif %}
