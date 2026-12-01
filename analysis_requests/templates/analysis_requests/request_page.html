@@ -165,7 +165,7 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
         <div class="rq-foot">
           <span class="rq-small rq-muted" style="flex:1" x-show="tab === 'reply'"><mark class="rq-hl-filled">Highlighted</mark> values come from the request · <mark class="rq-hl-missing">[[…]]</mark> are unknown: fill them in before sending.</span>
           <span class="rq-small rq-muted" style="flex:1" x-show="tab === 'comment'">Only visible to the team in RT.</span>
-          <label class="rq-small" style="display:flex;gap:6px;align-items:center" x-show="tab === 'reply'"><input type="checkbox" name="resolve" value="1" x-model="resolve"> Resolve ticket</label>
+          <label class="rq-small rq-check" x-show="tab === 'reply'"><input type="checkbox" name="resolve" value="1" x-model="resolve"><span>Resolve ticket</span></label>
           <button type="submit" class="rq-btn rq-btn-primary" x-text="tab === 'reply' ? 'Send reply' : 'Add comment'">Send reply</button>
         </div>
       </form>
