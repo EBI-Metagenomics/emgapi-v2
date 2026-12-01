@@ -244,3 +244,19 @@ def test_email_times():
         t(9),
         None,
     )
+
+
+def test_message_kind():
+    from analysis_requests.rt_parsing import message_kind
+
+    people = ["Ada@example.org"]
+    assert message_kind(tx(1, "Create", creator="webform"), people) == "request"
+    assert (
+        message_kind(tx(1, "Correspond", creator="ada@example.org"), people)
+        == "from_requester"
+    )
+    assert (
+        message_kind(tx(1, "Correspond", creator="curator"), people) == "to_requester"
+    )
+    assert message_kind(tx(1, "Comment", creator="curator"), people) == "comment"
+    assert message_kind(tx(1, "Status", creator="curator"), people) is None

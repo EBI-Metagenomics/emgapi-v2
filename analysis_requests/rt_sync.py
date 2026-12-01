@@ -7,6 +7,7 @@ Syncing RT tickets into AnalysisRequest rows. Read-only towards RT: nothing here
 
 What a sync changes on an existing request:
 - RT fields (subject, status, owner, merged tickets, parse warnings) and email times: always refreshed.
+- The conversation (request form, emails, internal comments) is copied into RequestMessage rows.
 - What the form says (study, requester, notes): only filled where still empty, so curators' corrections stay.
 - Privacy and the analysis type: set when the request is created, then left to curators.
 
@@ -28,13 +29,14 @@ from django.utils.dateparse import parse_datetime
 
 import ena.models
 from analyses.models import Study
-from analysis_requests.models import AnalysisRequest
+from analysis_requests.models import AnalysisRequest, RequestMessage
 from analysis_requests.rt_parsing import (
     UNKNOWN,
     ParsedTicket,
     Transaction,
     email_times,
     merged_ticket_ids,
+    message_kind,
     parse_ticket,
 )
 
@@ -221,6 +223,27 @@ def _link_studies(request: AnalysisRequest, parsed: ParsedTicket):
             ).first()
 
 
+def _save_messages(
+    request: AnalysisRequest, history: list[Transaction], requestors: list[str]
+):
+    """Copies the conversation (request, emails, comments) into RequestMessage rows, updating ones seen before."""
+    for t in history:
+        kind = message_kind(t, requestors)
+        if not kind:
+            continue
+        RequestMessage.objects.update_or_create(
+            rt_transaction_id=t.id,
+            defaults=dict(
+                request=request,
+                rt_ticket_id=t.ticket_id,
+                kind=kind,
+                author=t.creator[:200],
+                sent_at=t.created,
+                content=t.content,
+            ),
+        )
+
+
 def sync_ticket(
     source: RTSource, ticket_id: int, create: bool = True
 ) -> tuple[Optional[AnalysisRequest], str]:
@@ -269,6 +292,7 @@ def sync_ticket(
             request.record_staff_reply(times.last_staff_reply_at, save=False)
 
         request.save()
+        _save_messages(request, history, ticket.requestors)
 
         if parsed.type != UNKNOWN and not request.requested_analyses.exists():
             request.requested_analyses.create(analysis_type=parsed.type)

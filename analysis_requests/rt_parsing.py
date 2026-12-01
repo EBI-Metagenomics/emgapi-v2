@@ -315,6 +315,25 @@ class EmailTimes:
     last_staff_reply_at: Optional[datetime]
 
 
+def message_kind(t: Transaction, requestors: Iterable[str]) -> Optional[str]:
+    """
+    What a transaction is in the conversation: "request" (the ticket's creation, usually the request form),
+    "from_requester", "to_requester", "comment", or None for everything else (status changes, …).
+
+    A "Correspond" is from the requester if its creator is one of the ticket's requestors, else it is our reply.
+    """
+    if t.type == "Create":
+        return "request"
+    if t.type == "Comment":
+        return "comment"
+    if t.type == "Correspond":
+        people = {r.strip().lower() for r in requestors if r}
+        return (
+            "from_requester" if t.creator.strip().lower() in people else "to_requester"
+        )
+    return None
+
+
 def email_times(
     history: Iterable[Transaction], requestors: Iterable[str]
 ) -> EmailTimes:
@@ -322,19 +341,16 @@ def email_times(
     When the requester last wrote, and when we last replied.
 
     The ticket's creation (the request form) counts as an email from the requester, whoever RT recorded as its
-    creator. A "Correspond" is from the requester if its creator is one of the ticket's requestors, else it is
-    our reply. Comments are internal and count as neither.
+    creator. Comments are internal and count as neither.
     """
-    people = {r.strip().lower() for r in requestors if r}
+    requestors = list(requestors)
     last_requester = last_staff = None
     for t in history:
         if not t.created:
             continue
-        from_requester = t.type == "Create" or (
-            t.type == "Correspond" and t.creator.strip().lower() in people
-        )
-        if from_requester:
+        kind = message_kind(t, requestors)
+        if kind in ("request", "from_requester"):
             last_requester = max(filter(None, [last_requester, t.created]))
-        elif t.type == "Correspond":
+        elif kind == "to_requester":
             last_staff = max(filter(None, [last_staff, t.created]))
     return EmailTimes(last_requester, last_staff)

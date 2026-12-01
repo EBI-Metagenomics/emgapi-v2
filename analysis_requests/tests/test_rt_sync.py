@@ -326,3 +326,42 @@ def test_rest_source_reads_tickets_history_and_message_text():
     assert history[0].created == T0
     assert history[0].content.startswith("Study accession: PRJEB70011")
     assert history[1].content == ""  # no message text fetched for status changes
+
+
+@pytest.mark.django_db
+def test_conversation_is_stored_once_with_who_wrote_it():
+    rt = FakeRT()
+    rt.add(
+        900201,
+        "Analysis request",
+        [
+            create(900201, form()),
+            correspond(
+                900201, "curator", T0 + timedelta(hours=1), "Dear A. Researcher, …"
+            ),
+            Transaction(
+                id=5,
+                ticket_id=900201,
+                type="Comment",
+                created=T0 + timedelta(hours=2),
+                creator="curator",
+                content="Started assembly",
+            ),
+            Transaction(
+                id=6,
+                ticket_id=900201,
+                type="Status",
+                created=T0 + timedelta(hours=2),
+                creator="curator",
+            ),
+            correspond(
+                900201, "a.researcher@example.org", T0 + timedelta(days=1), "Any news?"
+            ),
+        ],
+    )
+    request, _ = sync_ticket(rt, 900201)
+    sync_ticket(rt, 900201)  # a second sync does not duplicate messages
+
+    kinds = list(request.messages.values_list("kind", flat=True))  # newest first
+    assert kinds == ["from_requester", "comment", "to_requester", "request"]
+    assert request.messages.first().content == "Any news?"

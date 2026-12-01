@@ -306,3 +306,35 @@ class RequestFlowRun(TimeStampedModel):
     @property
     def prefect_link(self) -> str:
         return f"{os.getenv('PREFECT_UI_URL', '').rstrip('/')}/runs/flow-run/{self.flow_run_id}"
+
+
+class RequestMessage(TimeStampedModel):
+    """
+    One message in the ticket's conversation, copied from RT by the sync: the request form, emails both ways,
+    and internal comments. Message text is personal data, like the requester fields: it stays in this database
+    and in RT.
+    """
+
+    class Kind(models.TextChoices):
+        REQUEST = "request", "New ticket"  # RT "Create": usually the request form
+        FROM_REQUESTER = "from_requester", "Email from requester"
+        TO_REQUESTER = "to_requester", "Reply to requester"
+        COMMENT = "comment", "Internal comment"
+
+    request = models.ForeignKey(
+        AnalysisRequest, on_delete=models.CASCADE, related_name="messages"
+    )
+    rt_transaction_id = models.PositiveIntegerField(unique=True)
+    rt_ticket_id = models.PositiveIntegerField(
+        help_text="Ticket the message was made on (differs for tickets merged into this one)."
+    )
+    kind = models.CharField(max_length=20, choices=Kind.choices)
+    author = models.CharField(max_length=200, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    content = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-sent_at", "-rt_transaction_id"]
+
+    def __str__(self):
+        return f"{self.get_kind_display()} on #{self.rt_ticket_id} ({self.sent_at:%Y-%m-%d})"
