@@ -11,7 +11,6 @@ from django.db import transaction
 from analysis_requests.models import AnalysisRequest, RequestedAnalysis
 from analysis_requests.rt_parsing import is_study_accession
 
-NOBODY = "nobody"
 ASSEMBLY_TYPES = {
     RequestedAnalysis.AnalysisType.ASSEMBLY,
     RequestedAnalysis.AnalysisType.ASSEMBLY_ANALYSIS,
@@ -29,14 +28,6 @@ class RequestEditForm(forms.Form):
     requester_email = forms.EmailField(required=False)
     webin_submitter = forms.CharField(max_length=25, required=False)
     requester_notes = forms.CharField(required=False, widget=forms.Textarea)
-    waiting_for = forms.ChoiceField(
-        choices=[
-            (NOBODY, "Nobody"),
-            (AnalysisRequest.BlockedOn.ENA, "ENA"),
-            (AnalysisRequest.BlockedOn.REQUESTER, "Requester"),
-        ]
-    )
-    waiting_note = forms.CharField(required=False)
 
     def __init__(self, *args, request_obj: AnalysisRequest, **kwargs):
         self.request_obj = request_obj
@@ -57,8 +48,6 @@ class RequestEditForm(forms.Form):
             "requester_email": request_obj.requester_email,
             "webin_submitter": request_obj.webin_submitter,
             "requester_notes": request_obj.requester_notes,
-            "waiting_for": request_obj.blocked_on or NOBODY,
-            "waiting_note": request_obj.blocked_note,
         }
         super().__init__(*args, initial=initial, **kwargs)
         # Types with Prefect runs cannot be removed here, so runs never lose their request.
@@ -130,17 +119,6 @@ class RequestEditForm(forms.Form):
                     name.replace("_", " ").replace("requester ", "requester's ")
                 )
 
-        waiting = None if data["waiting_for"] == NOBODY else data["waiting_for"]
-        if waiting != r.blocked_on or (
-            waiting and data["waiting_note"] != r.blocked_note
-        ):
-            if waiting is None:
-                r.clear_blocked(save=False)
-            elif waiting != r.blocked_on:
-                r.mark_blocked(waiting, note=data["waiting_note"], save=False)
-            else:
-                r.blocked_note = data["waiting_note"]
-            changed.append("waiting")
         r.save()
 
         existing = {a.analysis_type: a for a in r.requested_analyses.all()}

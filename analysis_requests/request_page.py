@@ -35,12 +35,13 @@ NEXT_DETAIL = {
     ActionKind.NEXT_STEP: "Send the progress email, then start the next step in Prefect.",
     ActionKind.FINALIZE: "All batches finished. Start Finalize in Prefect.",
     ActionKind.EMAIL_FINISHED: "Send the results email and resolve the ticket.",
+    ActionKind.ENA_ISSUES: "See the ENA checks below: email the ENA helpdesk or the requester about the problems.",
 }
 
 # Status chip on the ticket card: (label, css class) per list group.
 GROUP_CHIPS = {
     ListGroup.NEEDS_ACTION: ("Needs action", "rq-chip-warn"),
-    ListGroup.WAITING: ("Waiting", "rq-chip-gray"),
+    ListGroup.ENA_ISSUES: ("ENA issues", "rq-chip-fail"),
     ListGroup.RUNNING: ("Running", "rq-chip-run"),
     ListGroup.NOT_STARTED: ("Not started", "rq-chip-gray"),
     ListGroup.DONE: ("Done", "rq-chip-done"),
@@ -134,11 +135,6 @@ def ena_card(request: AnalysisRequest, analyses) -> dict:
         and bool(request.study_accession or request.ena_study_id)
         and bool(analyses),
         "privacy_fix": privacy_fix(request),
-        "waiting": request.blocked_on == AnalysisRequest.BlockedOn.ENA,
-        "waiting_since": request.blocked_since,
-        "waiting_url": reverse(
-            "admin:analysis_requests_analysisrequest_waiting_for_ena", args=[request.pk]
-        ),
     }
 
 
@@ -377,8 +373,6 @@ def page_context(request: AnalysisRequest) -> dict:
     action: NextAction = request.next_action()
     show_note = action.kind != ActionKind.DONE and not request.is_next_dismissed(action)
     detail = NEXT_DETAIL.get(action.kind, "")
-    if action.kind == ActionKind.BLOCKED and request.blocked_note:
-        detail = request.blocked_note
 
     conversation = [_message(m, request) for m in request.messages.all()]
     opened = min(

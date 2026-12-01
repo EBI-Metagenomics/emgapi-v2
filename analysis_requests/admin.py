@@ -127,7 +127,7 @@ class AnalysisRequestAdmin(ModelAdmin):
         "rt_owner",
         "next_step",
     ]
-    list_filter = ["is_private", "blocked_on", "requested_analyses__analysis_type"]
+    list_filter = ["is_private", "requested_analyses__analysis_type"]
     search_fields = ["=rt_ticket_id", "study_accession", "rt_subject"]
     autocomplete_fields = ["study", "ena_study", "biome"]
     list_display_links = (
@@ -174,7 +174,6 @@ class AnalysisRequestAdmin(ModelAdmin):
         ),
         ("Linked records", {"fields": ["ena_study", "study", "biome"]}),
         ("ENA", {"fields": ["ena_access", "ena_checked_at"]}),
-        ("Waiting", {"fields": ["blocked_on", "blocked_since", "blocked_note"]}),
         (
             "Conversation",
             {
@@ -233,11 +232,6 @@ class AnalysisRequestAdmin(ModelAdmin):
                 "<int:pk>/set-privacy/",
                 view(require_POST(self.set_privacy)),
                 name="analysis_requests_analysisrequest_set_privacy",
-            ),
-            path(
-                "<int:pk>/waiting-for-ena/",
-                view(require_POST(self.waiting_for_ena)),
-                name="analysis_requests_analysisrequest_waiting_for_ena",
             ),
             path(
                 "<int:pk>/dismiss-next/",
@@ -375,19 +369,6 @@ class AnalysisRequestAdmin(ModelAdmin):
             self.message_user(
                 request, f"The request is now {privacy}.", messages.SUCCESS
             )
-        return redirect(
-            reverse("admin:analysis_requests_analysisrequest_page", args=[pk]) + "#ena"
-        )
-
-    def waiting_for_ena(self, request, pk):
-        """Marks the request as waiting for the ENA helpdesk (waiting=1), or ends the wait (waiting=0)."""
-        analysis_request = get_object_or_404(AnalysisRequest, pk=pk)
-        if request.POST.get("waiting") == "1":
-            analysis_request.mark_blocked(AnalysisRequest.BlockedOn.ENA)
-            self.message_user(request, "Marked as waiting for ENA.", messages.SUCCESS)
-        elif analysis_request.blocked_on == AnalysisRequest.BlockedOn.ENA:
-            analysis_request.clear_blocked()
-            self.message_user(request, "No longer waiting for ENA.", messages.SUCCESS)
         return redirect(
             reverse("admin:analysis_requests_analysisrequest_page", args=[pk]) + "#ena"
         )

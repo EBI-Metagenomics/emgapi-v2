@@ -454,43 +454,6 @@ def test_request_page_has_ena_draft_and_no_edit_button(admin_client):
 
 
 @pytest.mark.django_db
-def test_mark_and_stop_waiting_for_ena(admin_client):
-    req = AnalysisRequest.objects.create(
-        rt_ticket_id=900701, study_accession="PRJEB1", rt_status="open"
-    )
-    req.requested_analyses.create(analysis_type="amplicon")
-    page_url = reverse("admin:analysis_requests_analysisrequest_page", args=[req.pk])
-    url = reverse(
-        "admin:analysis_requests_analysisrequest_waiting_for_ena", args=[req.pk]
-    )
-    assert "Mark waiting for ENA" in admin_client.get(page_url).content.decode()
-    assert admin_client.get(url).status_code == 405  # POST only
-
-    page = admin_client.post(url, {"waiting": "1"}, follow=True).content.decode()
-    req.refresh_from_db()
-    assert (
-        req.blocked_on == AnalysisRequest.BlockedOn.ENA
-        and req.blocked_since is not None
-    )
-    assert "Marked as waiting for ENA." in page and "Stop waiting" in page
-    assert "Next: Waiting for ENA since" in page
-    listed = admin_client.get(
-        reverse("admin:analysis_requests_analysisrequest_changelist"), {"owner": "all"}
-    ).content.decode()
-    assert listed.index("Waiting") < listed.index(">#900701<")
-
-    page = admin_client.post(url, {"waiting": "0"}, follow=True).content.decode()
-    req.refresh_from_db()
-    assert req.blocked_on is None and "No longer waiting for ENA." in page
-
-    # Ending a wait never touches a wait for the requester.
-    req.mark_blocked(AnalysisRequest.BlockedOn.REQUESTER)
-    admin_client.post(url, {"waiting": "0"})
-    req.refresh_from_db()
-    assert req.blocked_on == AnalysisRequest.BlockedOn.REQUESTER
-
-
-@pytest.mark.django_db
 @pytest.mark.parametrize(
     "is_private, ena_access, expected",
     [
@@ -684,3 +647,36 @@ def test_mgnify_card_without_studies(admin_client):
         reverse("admin:analysis_requests_analysisrequest_page", args=[req.pk])
     ).content.decode()
     assert "No MGnify study for PRJEB5 yet" in page
+
+
+@pytest.mark.django_db
+def test_failed_ena_checks_go_to_the_ena_issues_group(admin_client):
+    failed = AnalysisRequest.objects.create(
+        rt_ticket_id=901401, study_accession="PRJEB1", rt_status="open"
+    )
+    failed.requested_analyses.create(
+        analysis_type="amplicon",
+        ena_checks={"verdict": "fail", "items": [], "eligible": 0, "total": 3},
+    )
+    fine = AnalysisRequest.objects.create(
+        rt_ticket_id=901402, study_accession="PRJEB2", rt_status="open"
+    )
+    fine.requested_analyses.create(
+        analysis_type="amplicon",
+        ena_checks={"verdict": "warn", "items": [], "eligible": 3, "total": 3},
+    )
+
+    listed = admin_client.get(
+        reverse("admin:analysis_requests_analysisrequest_changelist"), {"owner": "all"}
+    ).content.decode()
+    assert (
+        listed.index("ENA issues")
+        < listed.index(">#901401<")
+        < listed.index("Not started")
+        < listed.index(">#901402<")
+    )
+    page = admin_client.get(
+        reverse("admin:analysis_requests_analysisrequest_page", args=[failed.pk])
+    ).content.decode()
+    assert "Next: ENA checks failed" in page and "ENA issues" in page
+    assert "Mark waiting for ENA" not in page

@@ -1,5 +1,3 @@
-from datetime import datetime
-
 from analysis_requests.next_action import (
     ActionKind,
     BatchSummary,
@@ -88,15 +86,9 @@ def test_new_email_beats_everything():
         ActionKind.RUNNING, "Amplicon analysis: running", False, "amplicon"
     )
     a = request_next_action(
-        [("Amplicon analysis", running)], has_new_requester_email=True, blocked_on="ena"
+        [("Amplicon analysis", running)], has_new_requester_email=True
     )
     assert a.kind == ActionKind.REPLY and a.list_group == ListGroup.NEEDS_ACTION
-
-
-def test_blocked_shows_what_it_waits_for():
-    a = request_next_action([], blocked_on="ena", blocked_since=datetime(2026, 12, 1))
-    assert a.label == "Waiting for ENA since 01 Dec 2026"
-    assert a.list_group == ListGroup.WAITING
 
 
 def test_several_types_show_most_urgent():
@@ -132,3 +124,25 @@ def test_dismiss_key_changes_with_action():
         ActionKind.NEXT_STEP, "Assembled — start analysis of TPA study", True
     )
     assert a.note_id != b.note_id
+
+
+def test_failed_ena_checks_before_anything_started_are_ena_issues():
+    a = analysis_next_action(["amplicon"], {}, ena_checks_failed=True)
+    assert (a.kind, a.label, a.attention) == (
+        ActionKind.ENA_ISSUES,
+        "ENA checks failed",
+        False,
+    )
+    assert a.list_group == ListGroup.ENA_ISSUES
+    # Once something runs, the ENA checks no longer decide.
+    assert (
+        analysis_next_action(
+            ["amplicon"], runs(amplicon="RUNNING"), ena_checks_failed=True
+        ).kind
+        == ActionKind.RUNNING
+    )
+    # A new requester email still comes first.
+    reply = request_next_action(
+        [("Amplicon analysis", a)], has_new_requester_email=True
+    )
+    assert reply.kind == ActionKind.REPLY

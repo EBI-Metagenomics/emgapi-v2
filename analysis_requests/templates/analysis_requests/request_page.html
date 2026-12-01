@@ -125,13 +125,8 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
               </form>
             </div>
           {% endif %}
-          {% if ena.waiting %}<div class="rq-note" style="margin:0;padding:8px 12px">Waiting for ENA{% if ena.waiting_since %} since {{ ena.waiting_since|date:"j M Y" }}{% endif %}. Ends by itself once no ENA check fails.</div>{% endif %}
           <div class="rq-row">
             {% if ena_email_url %}<a class="rq-btn" href="{{ ena_email_url }}" title="Opens your mail client with a draft to the ENA helpdesk (study details only)">Draft email to ENA</a>{% endif %}
-            <form method="post" action="{{ ena.waiting_url }}" style="margin:0">{% csrf_token %}
-              <input type="hidden" name="waiting" value="{% if ena.waiting %}0{% else %}1{% endif %}">
-              <button type="submit" class="rq-btn" title="{% if ena.waiting %}The request is no longer blocked on ENA{% else %}The request is blocked until ENA fixes the data: it shows under Waiting in the list{% endif %}">{% if ena.waiting %}Stop waiting{% else %}Mark waiting for ENA{% endif %}</button>
-            </form>
           </div>
         </div>
       </div>
@@ -254,12 +249,6 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
           {% for e in edit_form.requester_email.errors %}<div class="rq-err">{{ e }}</div>{% endfor %}</div>
         <label class="rq-lab" for="ed-webin">Webin</label><input id="ed-webin" class="rq-in" name="webin_submitter" value="{{ edit_form.webin_submitter.value|default:'' }}">
         <label class="rq-lab" for="ed-notes">Notes</label><textarea id="ed-notes" class="rq-in" name="requester_notes" rows="4">{{ edit_form.requester_notes.value|default:'' }}</textarea>
-      </div>
-      <div class="rq-sect">WAITING</div>
-      <div class="rq-fld">
-        <span class="rq-lab">Waiting for</span>
-        <div class="rq-seg">{% for v, label in edit_form.fields.waiting_for.choices %}<label><input type="radio" name="waiting_for" value="{{ v }}" {% if edit_form.waiting_for.value == v %}checked{% endif %}><span>{{ label }}</span></label>{% endfor %}</div>
-        <label class="rq-lab" for="ed-wnote">Note</label><input id="ed-wnote" class="rq-in" name="waiting_note" value="{{ edit_form.waiting_note.value|default:'' }}" placeholder="e.g. ENA ticket number">
       </div>
       <div class="rq-small rq-muted">From RT (kept up to date by the RT sync, not edited here): subject {% if req.rt_subject %}"{{ req.rt_subject }}"{% else %}unknown{% endif %}, status {{ req.rt_status|default:"unknown" }}, owner {{ req.rt_owner|default:"nobody" }}{% if req.rt_merged_ticket_ids %}, merged {% for t in req.rt_merged_ticket_ids %}#{{ t }}{% if not forloop.last %}, {% endif %}{% endfor %}{% endif %}.</div>
     </div>

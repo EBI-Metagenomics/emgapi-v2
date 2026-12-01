@@ -294,13 +294,12 @@ def test_fetch_errors_become_a_message():
 
 
 @pytest.mark.django_db
-def test_run_ena_checks_saves_results_links_study_and_ends_wait_for_ena():
+def test_run_ena_checks_saves_results_and_links_study():
     ena_study = ENAStudy.objects.create(accession="PRJEB1", title="Old title")
     mgnify_study = Study.objects.create(ena_study=ena_study, title="Fake")
     request = AnalysisRequest.objects.create(rt_ticket_id=1, study_accession="PRJEB1")
     amplicon = request.requested_analyses.create(analysis_type="amplicon")
     request.requested_analyses.create(analysis_type="raw_reads")
-    request.mark_blocked(AnalysisRequest.BlockedOn.ENA)
 
     runs = [run(library_strategy="AMPLICON"), run()]
     results = run_ena_checks(
@@ -317,24 +316,21 @@ def test_run_ena_checks_saves_results_links_study_and_ends_wait_for_ena():
         ena_study,
         mgnify_study,
     )
-    assert request.blocked_on is None
     ena_study.refresh_from_db()
     assert ena_study.title == "Old title"  # linked, but never changed by the checks
     assert "ERP1" not in ena_study.additional_accessions
 
 
 @pytest.mark.django_db
-def test_run_ena_checks_keeps_wait_while_checks_fail_and_creates_no_records():
+def test_run_ena_checks_creates_no_records():
     request = AnalysisRequest.objects.create(rt_ticket_id=2, study_accession="PRJEB1")
     request.requested_analyses.create(analysis_type="amplicon")
-    request.mark_blocked(AnalysisRequest.BlockedOn.ENA)
 
     run_ena_checks(
         request, fetch=lambda acc, with_assemblies: study_data([run()])
     )  # shotgun runs, amplicon requested
 
     request.refresh_from_db()
-    assert request.blocked_on == AnalysisRequest.BlockedOn.ENA
     assert (
         request.ena_study is None and request.study is None
     )  # no record yet: the flows create them

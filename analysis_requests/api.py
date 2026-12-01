@@ -67,7 +67,6 @@ class RequestDetail(RequestSummary):
     ena_access: str
     ena_study_accession: Optional[str]
     mgnify_study_accession: Optional[str]
-    blocked_on: Optional[str]
     analyses: list[RequestedAnalysisOut]
     conversation: list[MessageOut]  # newest first
 
@@ -151,7 +150,6 @@ class AnalysisRequestController(ControllerBase):
             mgnify_study_accession=(
                 request.study.accession if request.study_id else None
             ),
-            blocked_on=request.blocked_on,
             analyses=[
                 RequestedAnalysisOut(
                     analysis_type=a.analysis_type,

@@ -22,8 +22,6 @@ def post_data(**overrides):
         "requester_email": "a@example.org",
         "webin_submitter": "Webin-1",
         "requester_notes": "",
-        "waiting_for": "nobody",
-        "waiting_note": "",
     }
     data.update(overrides)
     return data
@@ -59,7 +57,7 @@ def test_page_has_the_panel_with_current_values(admin_client, req):
     assert "editOpen: false" in page
 
 
-def test_save_changes_fields_types_and_waiting(admin_client, req):
+def test_save_changes_fields_and_types(admin_client, req):
     response = admin_client.post(
         reverse(EDIT, args=[req.pk]),
         post_data(
@@ -67,19 +65,16 @@ def test_save_changes_fields_types_and_waiting(admin_client, req):
             requester_name="A. Researcher-Smith",
             analysis_types=["assembly", "amplicon"],
             assemblies_study_accession="PRJEB9",
-            waiting_for="ena",
-            waiting_note="ENA ticket 123",
         ),
         follow=True,
     )
     page = response.content.decode()
     assert (
-        "Saved: privacy, requester&#x27;s name, waiting, analysis types, assemblies study."
+        "Saved: privacy, requester&#x27;s name, analysis types, assemblies study."
         in page
     )
     req.refresh_from_db()
     assert req.is_private and req.requester_name == "A. Researcher-Smith"
-    assert (req.blocked_on, req.blocked_note) == ("ena", "ENA ticket 123")
     types = {
         a.analysis_type: a.assemblies_study_accession
         for a in req.requested_analyses.all()

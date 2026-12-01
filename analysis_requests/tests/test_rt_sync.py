@@ -144,7 +144,7 @@ def test_resync_keeps_curator_edits_and_refreshes_rt_state():
 
 
 @pytest.mark.django_db
-def test_new_requester_email_needs_reply_and_ends_wait_for_requester():
+def test_new_requester_email_needs_reply():
     rt = FakeRT()
     rt.add(
         900201,
@@ -155,7 +155,6 @@ def test_new_requester_email_needs_reply_and_ends_wait_for_requester():
         ],
     )
     request, _ = sync_ticket(rt, 900201)
-    request.mark_blocked(AnalysisRequest.BlockedOn.REQUESTER)
     assert not request.has_new_requester_email
 
     rt.histories[900201].append(
@@ -163,7 +162,6 @@ def test_new_requester_email_needs_reply_and_ends_wait_for_requester():
     )
     request, _ = sync_ticket(rt, 900201)
 
-    assert request.blocked_on is None
     assert request.has_new_requester_email
     assert request.next_action().kind == ActionKind.REPLY
 

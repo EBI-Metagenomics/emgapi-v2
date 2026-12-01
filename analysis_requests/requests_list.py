@@ -1,5 +1,5 @@
 """
-The requests list, as the agreed RT Helper design: open tickets grouped by what they need (Needs action, Waiting,
+The requests list, as the agreed RT Helper design: open tickets grouped by what they need (Needs action, ENA issues,
 Running, Not started, Done), one row per ticket with its next step; the ticket number opens the request page.
 Nothing runs from the list.
 """
@@ -19,14 +19,14 @@ from analysis_requests.rt_sync import OPEN_STATUSES
 
 GROUP_ORDER = [
     ListGroup.NEEDS_ACTION,
-    ListGroup.WAITING,
+    ListGroup.ENA_ISSUES,
     ListGroup.RUNNING,
     ListGroup.NOT_STARTED,
     ListGroup.DONE,
 ]
 GROUP_TITLES = {
     ListGroup.NEEDS_ACTION: ("Needs action", "rq-chip-warn"),
-    ListGroup.WAITING: ("Waiting", "rq-chip-gray"),
+    ListGroup.ENA_ISSUES: ("ENA issues", "rq-chip-fail"),
     ListGroup.RUNNING: ("Running", "rq-chip-pub"),
     ListGroup.NOT_STARTED: ("Not started", "rq-chip-gray"),
     ListGroup.DONE: ("Done", "rq-chip-done"),
@@ -36,7 +36,7 @@ GROUP_TITLES = {
 ICONS = {
     ActionKind.FAILED: ("✕", "fail"),
     ActionKind.RUNNING: ("◌", "run"),
-    ActionKind.BLOCKED: ("‖", "wait"),
+    ActionKind.ENA_ISSUES: ("!", "fail"),
     ActionKind.NOT_STARTED: ("·", "idle"),
     ActionKind.DONE: ("✓", "done"),
 }

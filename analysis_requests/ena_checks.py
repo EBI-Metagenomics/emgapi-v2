@@ -8,7 +8,7 @@ what emgapi-v2's import does). Three parts:
 - `fetch_ena_data`: the ENA Portal API calls, through `workflows.ena_utils` (`ENAAPIRequest`, the DCC login from
   config for private studies). Only study accessions are sent to ENA, never requester data.
 - `run_ena_checks`: fetches, evaluates for each analysis type of a request, saves the results on the request, links
-  the ENA and MGnify study records if they already exist, and ends a "waiting for ENA" once nothing fails any more.
+  the ENA and MGnify study records if they already exist.
   It never creates or changes ENA or MGnify records: the flows do that.
 
 The import rules mirror `workflows.ena_utils.ena_api_requests.get_study_readruns_from_ena`, `check_reads_fastq` and
@@ -1000,8 +1000,7 @@ def run_ena_checks(
 ) -> dict[str, CheckResult]:
     """
     Checks the request's study for each of its analysis types and saves the results on each RequestedAnalysis.
-    Also links the ENA and MGnify study records if they already exist (read-only: they are created by the flows) and
-    ends a "waiting for ENA" when nothing fails.
+    Also links the ENA and MGnify study records if they already exist (read-only: they are created by the flows).
     """
     accession = request.study_accession or (
         request.ena_study.accession if request.ena_study_id else ""
@@ -1031,12 +1030,6 @@ def run_ena_checks(
                 request.ena_study = ena_study
                 if not request.study_id:
                     request.study = Study.objects.filter(ena_study=ena_study).first()
-            if (
-                request.blocked_on == AnalysisRequest.BlockedOn.ENA
-                and results
-                and all(r.verdict != FAIL for r in results.values())
-            ):
-                request.clear_blocked(save=False)
         request.ena_checked_at = now
         request.save()
     return results

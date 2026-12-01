@@ -1,7 +1,7 @@
 """
 Analysis requests: what the MGnify RT Helper extension keeps per RT ticket.
 - AnalysisRequest: one per RT ticket (the surviving number after merges). The requested study, privacy,
-  requester details from the request form, RT state, and the "waiting for" / "new email" state.
+  requester details from the request form, RT state, and the "new email" state.
 - RequestedAnalysis: one per analysis type of a request (a study with mixed data can need more than one).
 - RequestFlowRun: a Prefect flow run started for one step of a requested analysis.
 Requester name, email and Webin account are personal data. They stay in this database and in RT: never put them
@@ -31,10 +31,6 @@ from analysis_requests.next_action import (
 
 
 class AnalysisRequest(TimeStampedModel):
-    class BlockedOn(models.TextChoices):
-        ENA = "ena", "ENA helpdesk"
-        REQUESTER = "requester", "Requester"
-
     class ENAAccess(models.TextChoices):
         PUBLIC = "public", "Public"
         PRIVATE = "private", "Private (DCC login)"
@@ -113,15 +109,6 @@ class AnalysisRequest(TimeStampedModel):
         help_text="Why the last ENA check could not read ENA, if it could not.",
     )
 
-    # --- Waiting on someone else (backlog item 4) ---
-    blocked_on = models.CharField(
-        max_length=20, choices=BlockedOn.choices, null=True, blank=True
-    )
-    blocked_since = models.DateTimeField(null=True, blank=True)
-    blocked_note = models.TextField(
-        blank=True, help_text="Why, e.g. the ENA helpdesk ticket number."
-    )
-
     # --- Conversation state (backlog item 5) ---
     last_requester_email_at = models.DateTimeField(null=True, blank=True)
     last_staff_reply_at = models.DateTimeField(null=True, blank=True)
@@ -158,12 +145,9 @@ class AnalysisRequest(TimeStampedModel):
         return not answered or self.last_requester_email_at > max(answered)
 
     def record_requester_email(self, at: Optional[timezone.datetime] = None, save=True):
-        """A new email from the requester also ends a wait for the requester."""
         at = at or timezone.now()
         if not self.last_requester_email_at or at > self.last_requester_email_at:
             self.last_requester_email_at = at
-        if self.blocked_on == self.BlockedOn.REQUESTER:
-            self.clear_blocked(save=False)
         if save:
             self.save()
 
@@ -176,22 +160,6 @@ class AnalysisRequest(TimeStampedModel):
 
     def mark_requester_email_handled(self, save=True):
         self.requester_email_handled_at = timezone.now()
-        if save:
-            self.save()
-
-    # --- blocked ---
-
-    def mark_blocked(self, on: str, note: str = "", save=True):
-        self.blocked_on = on
-        self.blocked_since = timezone.now()
-        self.blocked_note = note
-        if save:
-            self.save()
-
-    def clear_blocked(self, save=True):
-        self.blocked_on = None
-        self.blocked_since = None
-        self.blocked_note = ""
         if save:
             self.save()
 
@@ -211,8 +179,6 @@ class AnalysisRequest(TimeStampedModel):
                 for a in analyses
             ],
             has_new_requester_email=self.has_new_requester_email,
-            blocked_on=self.blocked_on,
-            blocked_since=self.blocked_since,
         )
 
     def dismiss_next(self, action: NextAction, save=True):
@@ -308,6 +274,7 @@ class RequestedAnalysis(TimeStampedModel):
             self.latest_run_states(),
             batch=batch,
             finished_email_sent=self.finished_email_sent_at is not None,
+            ena_checks_failed=(self.ena_checks or {}).get("verdict") == "fail",
         )
 
 

@@ -117,26 +117,6 @@ def test_new_requester_email_needs_action_until_replied_or_handled():
 
 
 @pytest.mark.django_db
-def test_blocked_on_ena_and_requester():
-    req = make_request()
-    req.requested_analyses.create(analysis_type="amplicon")
-    req.mark_blocked(AnalysisRequest.BlockedOn.ENA, note="ENA ticket 12345")
-    action = req.next_action()
-    assert action.kind == ActionKind.BLOCKED
-    assert action.label.startswith("Waiting for ENA since")
-    assert action.list_group == ListGroup.WAITING
-    req.clear_blocked()
-    assert req.next_action().kind == ActionKind.NOT_STARTED
-
-    # A new email from the requester ends a wait for the requester.
-    req.mark_blocked(AnalysisRequest.BlockedOn.REQUESTER)
-    req.record_requester_email()
-    req.refresh_from_db()
-    assert req.blocked_on is None
-    assert req.next_action().kind == ActionKind.REPLY
-
-
-@pytest.mark.django_db
 def test_dismissed_note_comes_back_when_action_changes():
     req = make_request()
     amplicon = req.requested_analyses.create(analysis_type="amplicon")

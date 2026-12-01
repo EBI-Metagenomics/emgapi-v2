@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
 from enum import Enum
 from typing import Optional
 
@@ -18,7 +17,7 @@ class ActionKind(str, Enum):
     CHOOSE_TYPE = "choose-type"
     NOT_STARTED = "not-started"
     REPLY = "reply"
-    BLOCKED = "blocked"
+    ENA_ISSUES = "ena-issues"
     RESUME = "resume"
     FAILED = "failed"
     RUNNING = "running"
@@ -37,7 +36,7 @@ URGENCY: list[ActionKind] = [
     ActionKind.NEXT_STEP,
     ActionKind.FINALIZE,
     ActionKind.EMAIL_FINISHED,
-    ActionKind.BLOCKED,
+    ActionKind.ENA_ISSUES,
     ActionKind.RUNNING,
     ActionKind.NOT_STARTED,
     ActionKind.DONE,
@@ -48,7 +47,7 @@ class ListGroup(str, Enum):
     """Groups of the requests list (the extension's Requests page)."""
 
     NEEDS_ACTION = "needs-action"
-    WAITING = "waiting"
+    ENA_ISSUES = "ena-issues"
     RUNNING = "running"
     NOT_STARTED = "not-started"
     DONE = "done"
@@ -71,7 +70,7 @@ class NextAction:
         if self.attention:
             return ListGroup.NEEDS_ACTION
         return {
-            ActionKind.BLOCKED: ListGroup.WAITING,
+            ActionKind.ENA_ISSUES: ListGroup.ENA_ISSUES,
             ActionKind.RUNNING: ListGroup.RUNNING,
             ActionKind.NOT_STARTED: ListGroup.NOT_STARTED,
             ActionKind.DONE: ListGroup.DONE,
@@ -117,6 +116,7 @@ def analysis_next_action(
     latest_runs: dict[str, RunState],
     batch: Optional[BatchSummary] = None,
     finished_email_sent: bool = False,
+    ena_checks_failed: bool = False,
 ) -> NextAction:
     """
     Next action for one analysis type of a request.
@@ -125,9 +125,13 @@ def analysis_next_action(
     :param latest_runs: newest flow run per step (steps without a run are left out).
     :param batch: assembly-analysis batch progress, once known.
     :param finished_email_sent: whether the "analysis finished" email was sent for this type.
+    :param ena_checks_failed: the last ENA check of this type failed (not counting "could not read ENA").
     """
     if not steps:
         return NextAction(ActionKind.CHOOSE_TYPE, "Choose request type", True)
+    if not latest_runs and ena_checks_failed:
+        # Nothing started yet and the data has a problem in ENA: its own group in the list.
+        return NextAction(ActionKind.ENA_ISSUES, "ENA checks failed", False, steps[0])
     if not latest_runs:
         return NextAction(ActionKind.NOT_STARTED, "Not started", False, steps[0])
 
@@ -208,25 +212,18 @@ def analysis_next_action(
 def request_next_action(
     analysis_actions: Sequence[tuple[str, NextAction]],
     has_new_requester_email: bool = False,
-    blocked_on: Optional[str] = None,
-    blocked_since: Optional[datetime] = None,
 ) -> NextAction:
     """
     Next action for a whole request.
 
     Order: a new email from the requester comes first, whatever the pipelines are doing (backlog item 5);
-    then a blocked request shows what it waits for instead of "Not started" (item 4);
-    otherwise the most urgent next action of its analysis types (item 3).
+    otherwise the most urgent next action of its analysis types (item 3), where a type not started yet whose
+    ENA checks failed shows "ENA checks failed".
 
     :param analysis_actions: (type label, next action) per analysis type of the request.
     """
     if has_new_requester_email:
         return NextAction(ActionKind.REPLY, "Reply to requester", True)
-
-    if blocked_on:
-        who = {"ena": "ENA", "requester": "requester"}.get(blocked_on, blocked_on)
-        since = f" since {blocked_since:%d %b %Y}" if blocked_since else ""
-        return NextAction(ActionKind.BLOCKED, f"Waiting for {who}{since}", False)
 
     if not analysis_actions:
         return NextAction(ActionKind.CHOOSE_TYPE, "Choose request type", True)
