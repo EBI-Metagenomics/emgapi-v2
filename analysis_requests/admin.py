@@ -15,6 +15,7 @@ from unfold.decorators import action, display
 
 from analysis_requests import rt_send
 from analysis_requests.ena_checks import run_ena_checks
+from analysis_requests.forms import RequestEditForm
 from analysis_requests.models import AnalysisRequest, RequestedAnalysis, RequestFlowRun
 from analysis_requests.request_page import page_context
 from analysis_requests.requests_list import list_context
@@ -224,6 +225,11 @@ class AnalysisRequestAdmin(ModelAdmin):
                 name="analysis_requests_analysisrequest_page",
             ),
             path(
+                "<int:pk>/edit/",
+                view(require_POST(self.edit_request)),
+                name="analysis_requests_analysisrequest_edit",
+            ),
+            path(
                 "<int:pk>/set-privacy/",
                 view(require_POST(self.set_privacy)),
                 name="analysis_requests_analysisrequest_set_privacy",
@@ -283,7 +289,7 @@ class AnalysisRequestAdmin(ModelAdmin):
             )
         return redirect("admin:analysis_requests_analysisrequest_changelist")
 
-    def request_page(self, request, pk):
+    def request_page(self, request, pk, edit_form=None):
         analysis_request = get_object_or_404(
             AnalysisRequest.objects.select_related(
                 "study", "ena_study"
@@ -291,6 +297,13 @@ class AnalysisRequestAdmin(ModelAdmin):
             pk=pk,
         )
         context = page_context(analysis_request)
+        context["edit_form"] = edit_form or RequestEditForm(
+            request_obj=analysis_request
+        )
+        context["edit_open"] = edit_form is not None  # reopened with the errors
+        context["edit_post_url"] = reverse(
+            "admin:analysis_requests_analysisrequest_edit", args=[pk]
+        )
         return TemplateResponse(
             request,
             "analysis_requests/request_page.html",
@@ -305,6 +318,20 @@ class AnalysisRequestAdmin(ModelAdmin):
                 ),
             },
         )
+
+    def edit_request(self, request, pk):
+        """Saves the edit panel of the request page (design V2)."""
+        analysis_request = get_object_or_404(AnalysisRequest, pk=pk)
+        form = RequestEditForm(request.POST, request_obj=analysis_request)
+        if not form.is_valid():
+            return self.request_page(request, pk, edit_form=form)
+        changed = form.save()
+        self.message_user(
+            request,
+            f"Saved: {', '.join(changed)}." if changed else "Nothing changed.",
+            messages.SUCCESS,
+        )
+        return redirect("admin:analysis_requests_analysisrequest_page", pk=pk)
 
     def send_to_rt(self, request, pk):
         """Sends the reply / internal comment written on the request page to RT (the curator clicked Send)."""
