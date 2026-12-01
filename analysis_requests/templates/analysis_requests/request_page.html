@@ -137,14 +137,25 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
       </div>
 
       <div class="rq-box">
-        <div class="rq-bh"><span>MGnify</span></div>
-        <div class="rq-bb" style="font-size:13px; gap:2px">
-          {% if mgnify_study %}
-            <div><a href="{{ mgnify_study_url }}">{{ mgnify_study.accession }}</a> · {{ mgnify_study.title }}</div>
-          {% else %}
-            <div>No MGnify study for {{ accession|default:"this request" }} yet</div>
-            <div class="rq-small rq-muted">Created when the first analysis is imported.</div>
-          {% endif %}
+        <div class="rq-bh"><span>MGnify{% if mgnify_studies|length > 1 %} <span class="rq-small rq-muted rq-normal">· {{ mgnify_studies|length }} studies</span>{% endif %}</span></div>
+        <div class="rq-bb" style="font-size:13px; gap:0; padding:0">
+          {% for st in mgnify_studies %}
+            <div class="rq-mg">
+              <div class="rq-row" style="gap:6px">
+                <a href="{{ st.url }}"><b>{{ st.accession }}</b></a>
+                <span class="rq-chip {% if st.kind == 'this' %}rq-chip-pub{% else %}rq-chip-gray{% endif %}">{{ st.label }}</span>
+                {% if st.is_private %}<span class="rq-chip rq-chip-priv">private</span>{% endif %}
+                {% if st.is_suppressed %}<span class="rq-chip rq-chip-gray">suppressed</span>{% endif %}
+              </div>
+              <div>{{ st.title }}</div>
+              <div class="rq-small rq-muted">{{ st.ena_accessions|join:", " }} · {{ st.analyses }} analys{{ st.analyses|pluralize:"is,es" }}{% if st.biome %} · <span title="{{ st.biome_path }}">{{ st.biome }}</span>{% endif %}</div>
+            </div>
+          {% empty %}
+            <div style="padding:12px">
+              <div>No MGnify study for {{ accession|default:"this request" }} yet</div>
+              <div class="rq-small rq-muted">Created when the first analysis is imported.</div>
+            </div>
+          {% endfor %}
         </div>
       </div>
     </div>

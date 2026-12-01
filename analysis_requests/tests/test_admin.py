@@ -624,3 +624,63 @@ def test_header_says_mixed_analysis_type_for_several_types(admin_client):
     assert (
         "Raw-reads analysis + Assembly + analysis" in page
     )  # still listed in the Type row
+
+
+@pytest.mark.django_db
+def test_mgnify_card_lists_this_tpa_and_related_studies(admin_client):
+    from analyses.models import Study
+    from ena.models import Study as ENAStudy
+
+    ena_study = ENAStudy.objects.create(
+        accession="PRJEB1", additional_accessions=["ERP1"], title="Fake"
+    )
+    this = Study.objects.create(
+        ena_study=ena_study, title="This study", ena_accessions=["PRJEB1", "ERP1"]
+    )
+    tpa_ena = ENAStudy.objects.create(accession="PRJEB9", title="TPA")
+    tpa = Study.objects.create(
+        ena_study=tpa_ena, title="TPA study", ena_accessions=["PRJEB9"]
+    )
+    related = Study.objects.create(
+        ena_study=ena_study, title="Older MGnify study", ena_accessions=["ERP1-old"]
+    )
+    Study.objects.create(
+        ena_study=tpa_ena, title="Unrelated", ena_accessions=["PRJEB77"]
+    )
+
+    req = AnalysisRequest.objects.create(
+        rt_ticket_id=901301, study_accession="ERP1", ena_study=ena_study
+    )
+    req.requested_analyses.create(
+        analysis_type="assembly", assemblies_study_accession="PRJEB9"
+    )
+    page = admin_client.get(
+        reverse("admin:analysis_requests_analysisrequest_page", args=[req.pk])
+    ).content.decode()
+    card = page[page.index("<span>MGnify") :]
+    card = card[
+        : (
+            card.index("{# ---------- conversation")
+            if "{# ----------" in card
+            else card.index('id="conversation"')
+        )
+    ]
+
+    assert "3 studies" in card and "Unrelated" not in card
+    assert (
+        card.index(this.accession)
+        < card.index(tpa.accession)
+        < card.index(related.accession)
+    )
+    assert "this study" in card and "assembly (TPA) study" in card and "related" in card
+    assert "0 analyses" in card
+    assert reverse("admin:analyses_study_change", args=[this.pk]) in card
+
+
+@pytest.mark.django_db
+def test_mgnify_card_without_studies(admin_client):
+    req = AnalysisRequest.objects.create(rt_ticket_id=901302, study_accession="PRJEB5")
+    page = admin_client.get(
+        reverse("admin:analysis_requests_analysisrequest_page", args=[req.pk])
+    ).content.decode()
+    assert "No MGnify study for PRJEB5 yet" in page

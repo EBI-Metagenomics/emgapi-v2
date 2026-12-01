@@ -15,8 +15,10 @@ from typing import Optional
 from urllib.parse import quote
 
 from django.conf import settings
+from django.db.models import Count, Q
 from django.urls import reverse
 
+from analyses.models import Study
 from analysis_requests.email_templates import TEMPLATES, default_template, render
 from analysis_requests.models import AnalysisRequest, RequestedAnalysis, RequestMessage
 from analysis_requests.next_action import ActionKind, ListGroup, NextAction
@@ -162,6 +164,70 @@ def privacy_fix(request: AnalysisRequest) -> Optional[dict]:
             "admin:analysis_requests_analysisrequest_set_privacy", args=[request.pk]
         ),
     }
+
+
+MGNIFY_LABELS = {
+    "this": "this study",
+    "tpa": "assembly (TPA) study",
+    "related": "related",
+}
+
+
+def mgnify_studies(request: AnalysisRequest, analyses) -> list[dict]:
+    """
+    The MGnify studies for this request, as the extension's MGnify card: the study itself (by the request's
+    primary or secondary accession, or the linked one), the TPA / assemblies study of assembly types, and other
+    MGnify studies of the same ENA study. Read-only.
+    """
+    own = {request.study_accession} - {""}
+    if request.ena_study_id:
+        own |= {
+            request.ena_study.accession,
+            *(request.ena_study.additional_accessions or []),
+        }
+    tpa = {
+        a.assemblies_study_accession for a in analyses if a.assemblies_study_accession
+    }
+    if not (own or tpa or request.study_id):
+        return []
+    match = Q(ena_accessions__overlap=sorted(own | tpa))
+    if request.ena_study_id:
+        match |= Q(ena_study_id=request.ena_study_id)
+    if request.study_id:
+        match |= Q(pk=request.study_id)
+    rows = []
+    for study in (
+        Study.objects.filter(match)
+        .select_related("biome")
+        .annotate(analyses_count=Count("analyses"))
+        .order_by("id")
+    ):
+        accessions = set(study.ena_accessions or [])
+        if accessions & tpa:
+            kind = "tpa"
+        elif study.pk == request.study_id or accessions & own:
+            kind = "this"
+        else:
+            kind = "related"
+        rows.append(
+            {
+                "accession": study.accession,
+                "url": reverse("admin:analyses_study_change", args=[study.pk]),
+                "label": MGNIFY_LABELS[kind],
+                "kind": kind,
+                "title": study.title,
+                "ena_accessions": sorted(accessions),
+                "analyses": study.analyses_count,
+                "biome": study.biome.biome_name if study.biome_id else "",
+                "biome_path": str(study.biome.path) if study.biome_id else "",
+                "is_private": study.is_private,
+                "is_suppressed": getattr(study, "is_suppressed", False),
+            }
+        )
+    order = {"this": 0, "tpa": 1, "related": 2}
+    return [
+        r for _, _, r in sorted((order[r["kind"]], i, r) for i, r in enumerate(rows))
+    ]
 
 
 ENA_BROKERS = "ena-brokers@ebi.ac.uk"
@@ -342,6 +408,7 @@ def page_context(request: AnalysisRequest) -> dict:
         "ena": ena_card(request, analyses),
         "composer": composer(request, analyses, action),
         "mgnify_study": request.study,
+        "mgnify_studies": mgnify_studies(request, analyses),
         "mgnify_study_url": (
             reverse("admin:analyses_study_change", args=[request.study_id])
             if request.study_id
