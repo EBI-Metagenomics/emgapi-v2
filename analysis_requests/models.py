@@ -255,11 +255,6 @@ class RequestedAnalysis(TimeStampedModel):
         help_text="Last ENA check for this type: verdict, items, runs eligible, suggestions.",
     )
     ena_checked_at = models.DateTimeField(null=True, blank=True)
-    assembly_batches = models.JSONField(
-        null=True,
-        blank=True,
-        help_text='Last known progress of the assembly-analysis batches: {"total", "completed", "done", "any_failed"}.',
-    )
 
     class Meta:
         ordering = ["created_at"]
@@ -297,23 +292,11 @@ class RequestedAnalysis(TimeStampedModel):
             if step in self.steps
         }
 
-    def stored_batch_summary(self) -> Optional[BatchSummary]:
-        b = self.assembly_batches
-        if not b:
-            return None
-        return BatchSummary(
-            total=int(b.get("total", 0)),
-            completed=int(b.get("completed", 0)),
-            done=bool(b.get("done")),
-            any_failed=bool(b.get("any_failed")),
-        )
-
     def next_action(self, batch: Optional[BatchSummary] = None) -> NextAction:
-        """:param batch: live batch progress; without it, the last stored progress is used."""
         return analysis_next_action(
             self.steps,
             self.latest_run_states(),
-            batch=batch or self.stored_batch_summary(),
+            batch=batch,
             finished_email_sent=self.finished_email_sent_at is not None,
         )
 
