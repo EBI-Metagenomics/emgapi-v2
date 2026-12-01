@@ -85,6 +85,18 @@ def _datetime(value: Any) -> Optional[datetime]:
     return parsed
 
 
+def _decode_content(content: str) -> str:
+    """
+    RT REST 2.0 usually sends attachment content base64-encoded, but not always (some HTML comments arrive as
+    plain text). Decode only strictly valid base64 that gives valid UTF-8; anything else is the text itself.
+    """
+    compact = "".join(str(content).split())
+    try:
+        return base64.b64decode(compact, validate=True).decode("utf-8")
+    except ValueError:  # binascii.Error and UnicodeDecodeError are ValueErrors
+        return str(content)
+
+
 class RestRTSource:
     """
     RT through the REST 2.0 client in `emgapiv2.rt` (token from config).
@@ -157,12 +169,7 @@ class RestRTSource:
                 and att.get("Content")
                 and content_type not in parts
             ):
-                try:
-                    parts[content_type] = base64.b64decode(att["Content"]).decode(
-                        "utf-8", "replace"
-                    )
-                except ValueError:
-                    parts[content_type] = str(att["Content"])
+                parts[content_type] = _decode_content(att["Content"])
         if "text/plain" in parts:
             text = parts["text/plain"]
         elif "text/html" in parts:

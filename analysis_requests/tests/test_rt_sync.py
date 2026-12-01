@@ -417,3 +417,17 @@ def test_rest_source_uses_the_html_part_when_there_is_no_plain_text():
         RestRTSource(client=FakeClient(pages), queue="q").history(1)[0].content
         == "Started assembly"
     )
+
+
+def test_content_that_is_not_base64_is_kept_as_it_is():
+    from analysis_requests.rt_sync import _decode_content
+
+    assert (
+        _decode_content(b64("Dear A. Researcher,\nthanks"))
+        == "Dear A. Researcher,\nthanks"
+    )
+    raw = "<p>Sonya: this is for sponge work. We can cha</p>"
+    assert (
+        _decode_content(raw) == raw
+    )  # was turned into noise by a lenient base64 decode
+    assert _decode_content(b64("é")) == "é"
