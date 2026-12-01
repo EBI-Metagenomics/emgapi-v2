@@ -110,7 +110,14 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
             <div class="rq-muted">{% if accession %}Not checked yet. Use ↻ Run checks to check the study in ENA.{% else %}No study accession to check.{% endif %}</div>
           {% endfor %}
           {% if ena.checked_at %}<div class="rq-small rq-muted">Checked {{ ena.checked_at|timesince }} ago</div>{% endif %}
-          {% if ena_email_url %}<div class="rq-row"><a class="rq-btn" href="{{ ena_email_url }}" title="Opens your mail client with a draft to the ENA helpdesk (study details only)">Draft email to ENA</a></div>{% endif %}
+          {% if ena.waiting %}<div class="rq-note" style="margin:0;padding:8px 12px">Waiting for ENA{% if ena.waiting_since %} since {{ ena.waiting_since|date:"j M Y" }}{% endif %}. Ends by itself once no ENA check fails.</div>{% endif %}
+          <div class="rq-row">
+            {% if ena_email_url %}<a class="rq-btn" href="{{ ena_email_url }}" title="Opens your mail client with a draft to the ENA helpdesk (study details only)">Draft email to ENA</a>{% endif %}
+            <form method="post" action="{{ ena.waiting_url }}" style="margin:0">{% csrf_token %}
+              <input type="hidden" name="waiting" value="{% if ena.waiting %}0{% else %}1{% endif %}">
+              <button type="submit" class="rq-btn" title="{% if ena.waiting %}The request is no longer blocked on ENA{% else %}The request is blocked until ENA fixes the data: it shows under Waiting in the list{% endif %}">{% if ena.waiting %}Stop waiting{% else %}Mark waiting for ENA{% endif %}</button>
+            </form>
+          </div>
         </div>
       </div>
 

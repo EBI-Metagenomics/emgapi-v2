@@ -444,3 +444,40 @@ def test_request_page_has_ena_draft_and_no_edit_button(admin_client):
     assert (
         "a%40example.org" not in page.split("mailto:")[1].split('"')[0]
     )  # no requester data in the draft
+
+
+@pytest.mark.django_db
+def test_mark_and_stop_waiting_for_ena(admin_client):
+    req = AnalysisRequest.objects.create(
+        rt_ticket_id=900701, study_accession="PRJEB1", rt_status="open"
+    )
+    req.requested_analyses.create(analysis_type="amplicon")
+    page_url = reverse("admin:analysis_requests_analysisrequest_page", args=[req.pk])
+    url = reverse(
+        "admin:analysis_requests_analysisrequest_waiting_for_ena", args=[req.pk]
+    )
+    assert "Mark waiting for ENA" in admin_client.get(page_url).content.decode()
+    assert admin_client.get(url).status_code == 405  # POST only
+
+    page = admin_client.post(url, {"waiting": "1"}, follow=True).content.decode()
+    req.refresh_from_db()
+    assert (
+        req.blocked_on == AnalysisRequest.BlockedOn.ENA
+        and req.blocked_since is not None
+    )
+    assert "Marked as waiting for ENA." in page and "Stop waiting" in page
+    assert "Next: Waiting for ENA since" in page
+    listed = admin_client.get(
+        reverse("admin:analysis_requests_analysisrequest_changelist")
+    ).content.decode()
+    assert listed.index("Waiting") < listed.index(">#900701<")
+
+    page = admin_client.post(url, {"waiting": "0"}, follow=True).content.decode()
+    req.refresh_from_db()
+    assert req.blocked_on is None and "No longer waiting for ENA." in page
+
+    # Ending a wait never touches a wait for the requester.
+    req.mark_blocked(AnalysisRequest.BlockedOn.REQUESTER)
+    admin_client.post(url, {"waiting": "0"})
+    req.refresh_from_db()
+    assert req.blocked_on == AnalysisRequest.BlockedOn.REQUESTER

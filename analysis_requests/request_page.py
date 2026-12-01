@@ -126,6 +126,11 @@ def ena_card(request: AnalysisRequest, analyses) -> dict:
         "run_url": reverse(
             "admin:analysis_requests_analysisrequest_run_ena_checks", args=[request.pk]
         ),
+        "waiting": request.blocked_on == AnalysisRequest.BlockedOn.ENA,
+        "waiting_since": request.blocked_since,
+        "waiting_url": reverse(
+            "admin:analysis_requests_analysisrequest_waiting_for_ena", args=[request.pk]
+        ),
     }
 
 

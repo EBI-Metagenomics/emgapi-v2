@@ -224,6 +224,11 @@ class AnalysisRequestAdmin(ModelAdmin):
                 name="analysis_requests_analysisrequest_page",
             ),
             path(
+                "<int:pk>/waiting-for-ena/",
+                view(require_POST(self.waiting_for_ena)),
+                name="analysis_requests_analysisrequest_waiting_for_ena",
+            ),
+            path(
                 "<int:pk>/dismiss-next/",
                 view(require_POST(self.dismiss_next)),
                 name="analysis_requests_analysisrequest_dismiss_next",
@@ -326,6 +331,19 @@ class AnalysisRequestAdmin(ModelAdmin):
         return redirect(
             reverse("admin:analysis_requests_analysisrequest_page", args=[pk])
             + "#conversation"
+        )
+
+    def waiting_for_ena(self, request, pk):
+        """Marks the request as waiting for the ENA helpdesk (waiting=1), or ends the wait (waiting=0)."""
+        analysis_request = get_object_or_404(AnalysisRequest, pk=pk)
+        if request.POST.get("waiting") == "1":
+            analysis_request.mark_blocked(AnalysisRequest.BlockedOn.ENA)
+            self.message_user(request, "Marked as waiting for ENA.", messages.SUCCESS)
+        elif analysis_request.blocked_on == AnalysisRequest.BlockedOn.ENA:
+            analysis_request.clear_blocked()
+            self.message_user(request, "No longer waiting for ENA.", messages.SUCCESS)
+        return redirect(
+            reverse("admin:analysis_requests_analysisrequest_page", args=[pk]) + "#ena"
         )
 
     def dismiss_next(self, request, pk):
