@@ -315,7 +315,11 @@ def test_ena_card_on_request_page_and_run_checks_button(admin_client, monkeypatc
     assert "1 of 3 runs will be analysed" in page
     assert "Mixed study: 1 of 3 runs are AMPLICON" in page
     assert "This study also has data for Amplicon analysis" in page
-    assert "Show checks" in page and "Checked" in page
+    assert "Show checks" in page
+    title = page[page.index("<span>ENA checks") :][:300]
+    assert (
+        "· checked " in title and " ago</span>" in title
+    )  # time of the check next to the card title
 
     changelist = admin_client.get(
         reverse("admin:analysis_requests_analysisrequest_changelist"), {"owner": "all"}

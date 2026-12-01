@@ -75,7 +75,7 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
 
       <div class="rq-box" id="ena">
         <div class="rq-bh">
-          <span>ENA checks</span>
+          <span>ENA checks{% if ena.checked_at %} <span class="rq-small rq-muted rq-normal" title="{{ ena.checked_at }}">· checked {{ ena.checked_at|ago }}</span>{% endif %}</span>
           <form method="post" action="{{ ena.run_url }}" style="margin:0">{% csrf_token %}
             <button type="submit" class="rq-ghost" title="Check the study in ENA again (read-only)">↻{% if not ena.sections %} Run checks{% endif %}</button>
           </form>
@@ -116,7 +116,6 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
               <div class="rq-muted">{% if accession %}Not checked yet. Use ↻ Run checks to check the study in ENA.{% else %}No study accession to check.{% endif %}</div>
             {% endif %}
           {% endfor %}
-          {% if ena.checked_at %}<div class="rq-small rq-muted">Checked {{ ena.checked_at|ago }}</div>{% endif %}
           {% if ena.privacy_fix %}
             <div class="rq-note" style="margin:0;padding:8px 12px">
               <span style="flex:1">The request says <b>{{ ena.privacy_fix.requested }}</b>, but the study is <b>{{ ena.privacy_fix.in_ena }}</b> in ENA.</span>
