@@ -4,7 +4,7 @@ import pytest
 
 from analyses.models import Analysis
 from proteins import status as status_module
-from proteins.models import AssemblyProteins, GeneCaller
+from proteins.models import GeneCaller
 from proteins.routers import MGYP
 from proteins.status import status
 from proteins.tests.conftest import make_analysis, make_study, query, write_v1_analyses
@@ -71,10 +71,7 @@ def test_no_check_fails_on_a_healthy_state(root):
 def test_each_failed_check_is_reported_and_fails_the_flow(root, monkeypatch):
     study = make_study("PRJ1")
     for version in ("6.1", "6.2"):
-        monkeypatch.delitem(
-            GeneCaller.BY_PIPELINE_VERSION,
-            (AssemblyProteins.Source.ASSEMBLY_ANALYSIS, version),
-        )
+        monkeypatch.delitem(GeneCaller.BY_PIPELINE_VERSION, version)
     make_analysis(study, "ERZ1", "V6.2")
     make_analysis(study, "ERZ2", "V6.2")
     make_analysis(study, "ERZ3", "V6.1")

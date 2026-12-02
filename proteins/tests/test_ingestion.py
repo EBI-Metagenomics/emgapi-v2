@@ -199,11 +199,7 @@ def test_genes_of_a_caller_the_version_does_not_have_fail(results, monkeypatch):
     analysis = make_analysis(
         make_study("PRJ1"), "ERZ1", version="V6.1", external_results_dir=results("ERZ1")
     )
-    monkeypatch.setitem(
-        GeneCaller.BY_PIPELINE_VERSION,
-        (AssemblyProteins.Source.ASSEMBLY_ANALYSIS, "6.1"),
-        {"Pyrodigal": True},
-    )
+    monkeypatch.setitem(GeneCaller.BY_PIPELINE_VERSION, "6.1", {"Pyrodigal": True})
     with pytest.raises(InvalidInput, match="FragGeneScanRS"):
         assembly_analyses.ingest_analysis(analysis.accession)
     assert records() == []

@@ -202,12 +202,12 @@ class AssemblyProteins(MGnifyProteinsBase):
 class GeneCaller(MGnifyProteinsBase):
     """A gene caller and its version, for example Pyrodigal 3.6.3."""
 
-    # Each gene caller of each source and pipeline version (major.minor), and whether its FASTA headers carry a partial= flag.
+    # Each gene caller of each assembly analysis pipeline version (major.minor), and whether its FASTA headers carry a partial= flag.
     # TODO (team): older analysis pipeline versions, for example "5.0".
-    BY_PIPELINE_VERSION: dict[tuple[str, str], GeneCallers] = {
-        (AssemblyProteins.Source.ASSEMBLY_ANALYSIS, "6.0"): V6_GENE_CALLERS,
-        (AssemblyProteins.Source.ASSEMBLY_ANALYSIS, "6.1"): V6_GENE_CALLERS,
-        (AssemblyProteins.Source.ASSEMBLY_ANALYSIS, "6.2"): V6_GENE_CALLERS,
+    BY_PIPELINE_VERSION: dict[str, GeneCallers] = {
+        "6.0": V6_GENE_CALLERS,
+        "6.1": V6_GENE_CALLERS,
+        "6.2": V6_GENE_CALLERS,
     }
 
     id = models.SmallAutoField(primary_key=True)
@@ -226,23 +226,18 @@ class GeneCaller(MGnifyProteinsBase):
         return f"{self.name} {self.version}"
 
     @classmethod
-    def of_pipeline_version(
-        cls,
-        pipeline_version: str,
-        source: AssemblyProteins.Source = AssemblyProteins.Source.ASSEMBLY_ANALYSIS,
-    ) -> GeneCallers:
-        """The gene callers of a pipeline version.
+    def of_pipeline_version(cls, pipeline_version: str) -> GeneCallers:
+        """The gene callers of an assembly analysis pipeline version.
 
         :param pipeline_version: major.minor, for example "6.1".
-        :param source: The pipeline that predicted the genes.
         :return: Each gene caller name, and whether its headers carry a partial= flag.
         :raises UnsupportedPipelineVersion: When the version is not known.
         """
         try:
-            return cls.BY_PIPELINE_VERSION[source, pipeline_version]
+            return cls.BY_PIPELINE_VERSION[pipeline_version]
         except KeyError:
             raise UnsupportedPipelineVersion(
-                f"The gene callers of {source} pipeline version {pipeline_version} are not known"
+                f"The gene callers of assembly_analysis pipeline version {pipeline_version} are not known"
             ) from None
 
 

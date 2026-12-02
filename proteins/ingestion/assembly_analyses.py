@@ -36,15 +36,10 @@ def annotated_assembly_analyses():
 
 def versions_with_rules() -> list[str]:
     """The pipeline versions of emgapi-v2 whose gene callers are known, as in Analysis.pipeline_version."""
-    with_rules = {
-        version
-        for source, version in GeneCaller.BY_PIPELINE_VERSION
-        if source == AssemblyProteins.Source.ASSEMBLY_ANALYSIS
-    }
     return [
         version
         for version in Analysis.PipelineVersions
-        if version.label.removeprefix("v") in with_rules
+        if version.label.removeprefix("v") in GeneCaller.BY_PIPELINE_VERSION
     ]
 
 
