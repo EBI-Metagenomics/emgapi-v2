@@ -5,6 +5,7 @@ from pathlib import Path
 
 import psycopg
 import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 from django.db import connections, transaction
 from psycopg.conninfo import make_conninfo
@@ -183,9 +184,9 @@ def make_analysis(study, erz, version="V6", external_results_dir=None, state=IMP
 
 def write_v1_analyses(root: Path, *mgyas, **values):
     """Writes the migration's copy of MGnify v1's analyses, one 5.0 analysis per MGYA, with the values given."""
-    parquet_files.write(
-        root / parquet_files.V1_ANALYSES,
-        "v1/analyses",
+    path = root / parquet_files.V1_ANALYSES
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(
         pa.Table.from_pylist(
             [
                 {
@@ -203,6 +204,7 @@ def write_v1_analyses(root: Path, *mgyas, **values):
             ],
             parquet_files.SCHEMAS["v1/analyses"],
         ),
+        path,
     )
 
 
