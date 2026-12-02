@@ -129,6 +129,15 @@ def test_mixed_study_warns_and_suggests_the_other_type():
     assert evaluate(study_data(runs), "raw_reads").other_types == ["amplicon"]
 
 
+def test_mixed_study_counts_only_shotgun_runs_for_assembly():
+    # The assembly flow skips AMPLICON runs, so they are not "runs that will be assembled".
+    runs = [run(library_strategy="AMPLICON"), run(), run()]
+    result = evaluate(study_data(runs), "assembly")
+    assert (result.eligible, result.total) == (2, 3)
+    skipped = next(i for i in result.items if i.name == "Not assembled")
+    assert "1 runs imported but not assembled" in skipped.text
+
+
 def test_long_read_assembly_suggests_another_assembler():
     items, _, _ = check_runs(
         [run(instrument_platform="OXFORD_NANOPORE")], "assembly", False

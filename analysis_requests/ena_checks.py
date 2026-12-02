@@ -70,7 +70,8 @@ FETCHED_STRATEGIES: dict[str, Optional[list[str]]] = {
 }
 SHOTGUN_STRATEGIES = ["WGS", "WGA", "RNA-SEQ"]
 LONG_READ_PLATFORMS = ["PACBIO_SMRT", "OXFORD_NANOPORE"]
-# Experiment types each analysis type analyses (the assembly flow assembles every imported run).
+# Experiment types each analysis type analyses. The assembly flow imports runs of every strategy but only
+# assembles metagenomic/metatranscriptomic ones by default (get_or_create_assemblies_for_runs).
 WANTED_EXPERIMENT_TYPES = {
     AMPLICON: [Run.ExperimentTypes.AMPLICON],
     RAW_READS: [
@@ -264,14 +265,13 @@ def run_fate(run: dict, analysis_type: str) -> RunFate:
     usable, _, note = fastq_layout(run)
     if not usable:
         return RunFate(False, reason=note)
-    if analysis_type == ASSEMBLY:
-        return RunFate(True, True, fastq_note=note)
     exp = experiment_type(run)
     analysed = exp in WANTED_EXPERIMENT_TYPES[analysis_type]
     reason = (
         None
         if analysed
-        else f"experiment type {Run.ExperimentTypes(exp).label} — not analysed with the default policy"
+        else f"experiment type {Run.ExperimentTypes(exp).label} — not "
+        f"{'assembled' if analysis_type == ASSEMBLY else 'analysed'} with the default policy"
     )
     return RunFate(True, analysed, reason=reason, fastq_note=note)
 
@@ -597,10 +597,11 @@ def check_import(
     for reason, accs in by_reason(
         [(r, f) for r, f in fates if f.imported and not f.analysed]
     ):
+        verb = "assembled" if analysis_type == ASSEMBLY else "analysed"
         add(
             WARN,
-            "Not analysed",
-            f"{len(accs)} runs imported but not analysed: {reason} ({_sample(accs, 4)}).",
+            f"Not {verb}",
+            f"{len(accs)} runs imported but not {verb}: {reason} ({_sample(accs, 4)}).",
         )
     relaid = [(r, f) for r, f in fates if f.imported and f.fastq_note]
     if relaid:
