@@ -91,31 +91,34 @@ def accession_assembly_proteins(
 def lookup(hashes: list[bytes], threads: int) -> dict[bytes, int]:
     """The ids of the hashes that have one, with the partitions shared out between threads.
 
-    Django gives each thread a connection, and never closes those of short-lived threads,
-    so each thread closes its own.
-
     :param hashes: The distinct protein hashes.
     :param threads: How many threads look up partitions at once, each on its own connection.
     """
-    by_partition = defaultdict(list)
+    # Each partition goes to one thread, so no two threads read the same partition.
+    shares = defaultdict(list)
     for hash in hashes:
-        by_partition[partition(hash)].append(hash)
-    groups = list(by_partition.values())
-    shares = [s for s in (groups[i::threads] for i in range(threads)) if s]
+        shares[partition(hash) % threads].append(hash)
     if not shares:
         return {}
 
-    def look_up_share(share):
-        try:
-            return Protein.objects.ids_of_hashes(h for group in share for h in group)
-        finally:
-            connections[MGYP].close()
-
     found = {}
     with ThreadPoolExecutor(len(shares)) as pool:
-        for ids in pool.map(look_up_share, shares):
+        for ids in pool.map(look_up_share, shares.values()):
             found |= ids
     return found
+
+
+def look_up_share(hashes: list[bytes]) -> dict[bytes, int]:
+    """The ids of one thread's share of the hashes, closing the thread's connection after.
+
+    Django gives each thread a connection, and never closes those of short-lived threads.
+
+    :param hashes: The hashes of the thread's partitions.
+    """
+    try:
+        return Protein.objects.ids_of_hashes(hashes)
+    finally:
+        connections[MGYP].close()
 
 
 def register_assembly(accession: str) -> int:
