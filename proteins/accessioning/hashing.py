@@ -34,11 +34,15 @@ def validate_sequence(sequence: str) -> bytes:
     return sequence.encode("ascii")
 
 
+def _sha256(sequence: str) -> bytes:
+    return hashlib.sha256(validate_sequence(sequence)).digest()
+
+
 def protein_hash(sequence: str) -> bytes:
     """The protein's identity: sha256 of its validated sequence (32 bytes)."""
-    return hashlib.sha256(validate_sequence(sequence)).digest()
+    return _sha256(sequence)
 
 
 def contig_hash(sequence: str) -> bytes:
     """The contig's identity within its assembly: sha256 of its validated sequence (32 bytes)."""
-    return hashlib.sha256(validate_sequence(sequence)).digest()
+    return _sha256(sequence)
