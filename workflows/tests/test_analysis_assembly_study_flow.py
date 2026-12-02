@@ -31,13 +31,37 @@ from workflows.models import (
     AssemblyAnalysisPipeline,
     AssemblyAnalysisPipelineStatus,
 )
-from workflows.prefect_utils.slurm_status import SlurmStatus
 from workflows.prefect_utils.testing_utils import (
     generate_assembly_v6_pipeline_results,
     should_not_mock_httpx_requests_to_prefect_server,
 )
 
 EMG_CONFIG = settings.EMG_CONFIG
+
+
+@pytest.fixture
+def disable_assembly_pipeline_retries(monkeypatch):
+    """Avoid retry delays for intentionally invalid pipeline output."""
+    import importlib
+
+    runner = importlib.import_module(
+        "workflows.flows.analysis.assembly.flows.run_assembly_analysis_pipeline_batch"
+    )
+    importer = importlib.import_module(
+        "workflows.flows.analysis.assembly.flows.import_asa_batch"
+    )
+    monkeypatch.setattr(
+        runner, "import_asa_batch", runner.import_asa_batch.with_options(retries=0)
+    )
+    monkeypatch.setattr(
+        importer,
+        "process_import_results",
+        importer.process_import_results.with_options(retries=0),
+    )
+    monkeypatch.setattr(
+        "workflows.tests.test_analysis_assembly_study_flow.run_assembly_batch",
+        run_assembly_batch.with_options(retries=0),
+    )
 
 
 def setup_assembly_batch_fixtures(scenario: AssemblyTestScenario):
@@ -370,9 +394,8 @@ def test_prefect_analyse_assembly_flow(
     assembly_test_scenario,
     httpx_mock,
     prefect_harness,
-    mock_cluster_can_accept_jobs_yes,
-    mock_start_cluster_job,
-    mock_check_cluster_job_all_completed,
+    mock_job_process,
+    mock_process_completion,
     mock_suspend_flow_run,
     assembly_analysis_ena_study,
     assembly_analysis_ena_samples,
@@ -434,9 +457,9 @@ def test_prefect_analyse_assembly_flow(
         map_workspace = batch.get_pipeline_workspace(AssemblyAnalysisPipeline.MAP)
         setup_map_batch_fixtures(map_workspace, assembly_test_scenario)
 
-        return SlurmStatus.completed.value
+        return "", ""
 
-    mock_check_cluster_job_all_completed.side_effect = check_job_and_setup_fixtures
+    mock_process_completion.side_effect = check_job_and_setup_fixtures
 
     # Mock ENA response for assemblies
     httpx_mock.add_response(
@@ -528,8 +551,8 @@ def test_prefect_analyse_assembly_flow(
     )
 
     # Verify mocks were called
-    mock_start_cluster_job.assert_called()
-    mock_check_cluster_job_all_completed.assert_called()
+    mock_job_process.assert_called()
+    mock_process_completion.assert_called()
     mock_suspend_flow_run.assert_called()
 
     # Get study for assertions
@@ -762,9 +785,9 @@ def test_prefect_analyse_assembly_flow_missing_directory(
     mock_run_virify_batch,
     httpx_mock,
     prefect_harness,
-    mock_cluster_can_accept_jobs_yes,
-    mock_start_cluster_job,
-    mock_check_cluster_job_all_completed,
+    disable_assembly_pipeline_retries,
+    mock_job_process,
+    mock_process_completion,
     assembly_analysis_ena_study,
     assembly_analysis_ena_samples,
     mock_suspend_flow_run,
@@ -826,11 +849,9 @@ def test_prefect_analyse_assembly_flow_missing_directory(
     def check_job_and_setup_incomplete_fixtures(*args, **kwargs):
         """Mock cluster job check that sets up incomplete test fixtures."""
         setup_assembly_batch_fixtures_missing_dir(scenario)
-        return SlurmStatus.completed.value
+        return "", ""
 
-    mock_check_cluster_job_all_completed.side_effect = (
-        check_job_and_setup_incomplete_fixtures
-    )
+    mock_process_completion.side_effect = check_job_and_setup_incomplete_fixtures
 
     # Mock ENA response for assemblies
     httpx_mock.add_response(
@@ -897,10 +918,11 @@ def test_prefect_analyse_assembly_flow_missing_directory(
     mock_suspend_flow_run.side_effect = suspend_side_effect
 
     # RUN MAIN FLOW
-    analysis_assembly_study(
-        study_accession=scenario.study_accession,
-        workspace_dir=str(scenario.workspace_dir),
-    )
+    with pytest.raises(RuntimeError, match="results failed"):
+        analysis_assembly_study(
+            study_accession=scenario.study_accession,
+            workspace_dir=str(scenario.workspace_dir),
+        )
 
     # Get study and analysis
     study = Study.objects.get_or_create_for_ena_study(scenario.study_accession)
@@ -944,9 +966,9 @@ def test_prefect_analyse_assembly_flow_invalid_schema(
     mock_run_virify_batch,
     httpx_mock,
     prefect_harness,
-    mock_cluster_can_accept_jobs_yes,
-    mock_start_cluster_job,
-    mock_check_cluster_job_all_completed,
+    disable_assembly_pipeline_retries,
+    mock_job_process,
+    mock_process_completion,
     assembly_analysis_ena_study,
     assembly_analysis_ena_samples,
     mock_suspend_flow_run,
@@ -1007,11 +1029,9 @@ def test_prefect_analyse_assembly_flow_invalid_schema(
     def check_job_and_setup_invalid_fixtures(*args, **kwargs):
         """Mock cluster job check that sets up fixtures with invalid content."""
         setup_assembly_batch_fixtures_invalid_content(scenario)
-        return SlurmStatus.completed.value
+        return "", ""
 
-    mock_check_cluster_job_all_completed.side_effect = (
-        check_job_and_setup_invalid_fixtures
-    )
+    mock_process_completion.side_effect = check_job_and_setup_invalid_fixtures
 
     # Mock ENA response for assemblies
     httpx_mock.add_response(
@@ -1078,10 +1098,11 @@ def test_prefect_analyse_assembly_flow_invalid_schema(
     mock_suspend_flow_run.side_effect = suspend_side_effect
 
     # RUN MAIN FLOW
-    analysis_assembly_study(
-        study_accession=scenario.study_accession,
-        workspace_dir=str(scenario.workspace_dir),
-    )
+    with pytest.raises(RuntimeError, match="results failed"):
+        analysis_assembly_study(
+            study_accession=scenario.study_accession,
+            workspace_dir=str(scenario.workspace_dir),
+        )
 
     # Get study and analysis
     study = Study.objects.get_or_create_for_ena_study(scenario.study_accession)

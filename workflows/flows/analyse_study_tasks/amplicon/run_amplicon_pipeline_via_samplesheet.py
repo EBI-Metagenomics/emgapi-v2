@@ -4,6 +4,7 @@ from typing import List, Optional, Union
 
 from django.conf import settings
 from django.utils.text import slugify
+from prefect.cache_policies import NONE
 
 from activate_django_first import EMG_CONFIG
 
@@ -36,15 +37,18 @@ from workflows.flows.analyse_study_tasks.shared.study_summary import (
 from workflows.flows.analysis import AnalysisType
 from workflows.nextflow_utils.samplesheets import queryset_hash
 from workflows.prefect_utils.build_cli_command import cli_command
-from workflows.prefect_utils.flows_utils import django_db_flow as flow
+from workflows.prefect_utils.flows_utils import django_db_task as task
 from workflows.prefect_utils.slurm_flow import (
-    ClusterJobFailedException,
     run_cluster_job,
 )
 from workflows.prefect_utils.slurm_policies import ResubmitIfFailedPolicy
 
 
-@flow(name="Run amplicon analysis pipeline via samplesheet", log_prints=True)
+@task(
+    cache_policy=NONE,
+    name="Run amplicon analysis pipeline via samplesheet",
+    log_prints=True,
+)
 def run_amplicon_pipeline_via_samplesheet(
     mgnify_study: analyses.models.Study,
     amplicon_analysis_ids: List[Union[str, int]],
@@ -128,9 +132,10 @@ def run_amplicon_pipeline_via_samplesheet(
             working_dir=nextflow_outdir,
             resubmit_policy=ResubmitIfFailedPolicy,
         )
-    except ClusterJobFailedException:
+    except Exception:
         for analysis in amplicon_analyses:
             mark_analysis_as_failed(analysis)
+        raise
     else:
         # assume that if job finished, all finished... set statuses
         set_post_analysis_states(nextflow_outdir, amplicon_analyses)

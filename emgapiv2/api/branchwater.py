@@ -4,6 +4,7 @@ import re
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Union
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django_tasks.exceptions import TaskResultDoesNotExist
@@ -67,10 +68,25 @@ class BranchwaterStatusOut(Schema):
     data: BranchwaterStatusData
 
 
-def _job_url(request, kind: str, job_id: str) -> str:
-    # Preserve the mounted API prefix and current host in both production and dev.
-    base = request.path.split("/services/branchwater", 1)[0]
-    return request.build_absolute_uri(f"{base}/services/branchwater/{kind}/{job_id}/")
+def _job_url(request, endpoint: str, job_id: str) -> str:
+    # Keep the request's host and API path prefix, e.g. /metagenomics/api/v2.
+    api_path_prefix = request.path.split("/services/branchwater", 1)[0]
+    job_url = request.build_absolute_uri(
+        f"{api_path_prefix}/services/branchwater/{endpoint}/{job_id}/"
+    )
+    job_url_parts = urlsplit(job_url)
+    configured_app_url_parts = urlsplit(EMG_CONFIG.service_urls.app_root)
+
+    # Django may receive HTTP from the proxy even when the browser uses HTTPS.
+    # Return HTTPS job links when the configured app URL uses HTTPS and its
+    # host and port match the job URL. This keeps local HTTP URLs unchanged.
+    if (
+        job_url_parts.scheme == "http"
+        and configured_app_url_parts.scheme == "https"
+        and job_url_parts.netloc.lower() == configured_app_url_parts.netloc.lower()
+    ):
+        return job_url_parts._replace(scheme="https").geturl()
+    return job_url
 
 
 def _submit_branchwater(

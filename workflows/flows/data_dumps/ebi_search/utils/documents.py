@@ -29,7 +29,7 @@ SAMPLE_METADATA_FIELDS = (
     ("elevation", ("elevation",)),
     ("salinity", ("salinity",)),
     ("sequencing_method", ("sequencing_method",)),
-    ("location_name", ("location", "country")),
+    ("location_name", ("country",)),
     ("disease_status", ("disease_status", "disease")),
     ("phenotype", ("phenotype", "host_phenotype")),
 )
