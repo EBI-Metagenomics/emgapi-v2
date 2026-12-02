@@ -27,8 +27,6 @@ The source is the pipeline that called the genes. Today it is always `assembly_a
 | `dataset/build.py`, `management/commands/build_mgyp_database.py` | Building the MGYP database from the protein dataset, after the migration and to recover a lost database. A command, because it runs as `proteindb_owner` |
 | `workflows/flows/proteins/` | The Prefect flows, which run the rest of the work |
 
-`Protein.objects.find_mgyps(["MKV…"])` gives the MGYP of each sequence that has one.
-
 ## Settings and roles
 
 | Setting | |

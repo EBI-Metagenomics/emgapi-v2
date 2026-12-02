@@ -2,6 +2,7 @@ import pytest
 from django.urls import reverse
 from psycopg.errors import InsufficientPrivilege
 
+from proteins.accessioning.hashing import protein_hash
 from proteins.models import Protein
 from proteins.routers import MGYP
 from proteins.tests.conftest import ROLES, query
@@ -132,9 +133,9 @@ def as_accession_role(mgyp_db):
 
 
 @pytest.mark.usefixtures("as_accession_role")
-def test_accession_role_can_find_mgyps():
+def test_accession_role_can_look_up_proteins():
     assert query("SELECT current_user") == [("proteindb_accession",)]
-    assert Protein.objects.find_mgyps(["MKV"]) == {}
+    assert Protein.objects.ids_of_hashes([protein_hash("MKV")]) == {}
 
 
 @pytest.mark.usefixtures("as_accession_role")

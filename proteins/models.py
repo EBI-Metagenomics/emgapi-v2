@@ -8,7 +8,6 @@ from django.db import connections, models
 from django.db.models.functions import Now
 
 from analyses.models import V6_GENE_CALLERS, GeneCallers
-from proteins.accessioning.hashing import protein_hash
 
 
 class UnsupportedPipelineVersion(Exception):
@@ -63,18 +62,6 @@ class ProteinQuerySet(models.QuerySet):
                     )
                 }
         return found
-
-    def find_mgyps(self, sequences: Iterable[str]) -> dict[str, str]:
-        """The MGYP of each sequence that has one. Sequences without an MGYP are not in the result.
-
-        :param sequences: Protein sequences. Each must pass the hash contract.
-        :return: Each sequence with its MGYP, for example {"MKV…": "MGYP000000000042"}.
-        :raises InvalidSequence: When a sequence fails the hash contract.
-        """
-        by_hash = {Protein.hash_of(sequence): sequence for sequence in sequences}
-        return {
-            by_hash[hash]: mgyp(id) for hash, id in self.ids_of_hashes(by_hash).items()
-        }
 
     def allocate(
         self, proteins: list[tuple[bytes, str]], assembly_proteins_id: int
@@ -144,16 +131,6 @@ class Protein(MGnifyProteinsBase):
     def mgyp(self) -> str:
         """The MGYP accession, for example MGYP000000000042."""
         return mgyp(self.protein_id)
-
-    @staticmethod
-    def hash_of(sequence: str) -> bytes:
-        """The hash of a protein sequence, by the hash contract.
-
-        :param sequence: A protein sequence.
-        :return: 32 bytes.
-        :raises InvalidSequence: When the sequence fails the hash contract.
-        """
-        return protein_hash(sequence)
 
 
 class Assembly(MGnifyProteinsBase):

@@ -2,6 +2,7 @@ import pytest
 from django.apps import apps
 from django.db import IntegrityError
 
+from proteins.accessioning.hashing import protein_hash
 from proteins.models import Protein
 from proteins.routers import MGYP
 from proteins.tests.conftest import query
@@ -52,10 +53,10 @@ def test_the_models_match_the_tables():
         assert fields == columns, model.__name__
 
 
-def test_find_mgyps_gives_the_stored_mgyp_of_known_sequences_only():
-    query("INSERT INTO proteindb.protein VALUES (%s, 42)", [Protein.hash_of("MKV")])
+def test_a_stored_protein_reads_with_its_mgyp():
+    query("INSERT INTO proteindb.protein VALUES (%s, 42)", [protein_hash("MKV")])
     query("SET LOCAL search_path = proteindb")
-    assert Protein.objects.find_mgyps(["MKV", "MAA"]) == {"MKV": "MGYP000000000042"}
+    assert Protein.objects.get(hash=protein_hash("MKV")).mgyp == "MGYP000000000042"
 
 
 def test_protein_partitions_are_vacuumed_every_100000_inserts():
