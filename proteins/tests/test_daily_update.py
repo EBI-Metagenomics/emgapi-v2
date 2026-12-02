@@ -658,16 +658,11 @@ def test_an_update_that_finds_the_lake_held_is_skipped_and_changes_nothing(
     assert in_dataset(root) == waiting
 
 
-@pytest.mark.parametrize(
-    "late",
-    [("ERZ102", "V6"), ("ERZ29562087", "V6")],
-    ids=["known-proteins", "new-protein"],
-)
-def test_an_analysis_committed_while_an_update_reads_waits_for_the_next(
-    root, stage, late
-):
-    first = stage("ERZ101")
-    expected = staged()
+def run_while_another_job_commits(stage, late):
+    """Runs the update of D1, with another job committing the analysis `late` once the update has chosen its records.
+
+    :return: The late analysis.
+    """
     choose = daily_update.choose_assembly_proteins
     committed = []
 
@@ -680,6 +675,20 @@ def test_an_analysis_committed_while_an_update_reads_waits_for_the_next(
         daily_update, "choose_assembly_proteins", choose_then_commit_another
     ):
         run(D1)
+    return committed[0]
+
+
+@pytest.mark.parametrize(
+    "late",
+    [("ERZ102", "V6"), ("ERZ29562087", "V6")],
+    ids=["known-proteins", "new-protein"],
+)
+def test_an_analysis_committed_while_an_update_reads_waits_for_the_next(
+    root, stage, late
+):
+    first = stage("ERZ101")
+    expected = staged()
+    analysis = run_while_another_job_commits(stage, late)
 
     assert in_dataset(root) == expected
     waiting = staged()
@@ -690,7 +699,7 @@ def test_an_analysis_committed_while_an_update_reads_waits_for_the_next(
     assert in_dataset(root) == joined(expected, waiting)
     assert {mgya for _, _, mgya in snapshot(root)} == {
         first.accession,
-        committed[0].accession,
+        analysis.accession,
     }
     assert staged() == NOTHING_STAGED
 
@@ -704,18 +713,7 @@ def test_a_rebuild_after_an_analysis_committed_while_an_update_read_stages_it_on
     root, stage, late
 ):
     stage("ERZ101")
-    choose = daily_update.choose_assembly_proteins
-    committed = []
-
-    def choose_then_commit_another():
-        chosen = choose()
-        committed.append(as_another_job(stage, *late))
-        return chosen
-
-    with patch.object(
-        daily_update, "choose_assembly_proteins", choose_then_commit_another
-    ):
-        run(D1)
+    analysis = run_while_another_job_commits(stage, late)
     expected, waiting = in_dataset(root), staged()
     ((last,),) = query("SELECT last_value FROM proteindb.protein_id_seq")
 
@@ -724,7 +722,6 @@ def test_a_rebuild_after_an_analysis_committed_while_an_update_read_stages_it_on
         conn.execute("DROP SCHEMA proteindb CASCADE")
         conn.execute(SCHEMA_SQL.read_text())
     build_mgyp_database(owner_dsn(), root, rebuild=True, protein_id_start=last + 1)
-    analysis = committed[0]
     accession_assembly_proteins(
         late[0],
         "assembly_analysis",
