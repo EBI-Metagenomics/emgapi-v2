@@ -96,12 +96,9 @@ class Status(NamedTuple):
             ]
         )
 
-    def problems(self, now: datetime | None = None) -> list[str]:
-        """The checks that fail.
-
-        :param now: The time to check against, by default now.
-        """
-        now = now or datetime.now(timezone.utc)
+    def problems(self) -> list[str]:
+        """The checks that fail."""
+        now = datetime.now(timezone.utc)
         found = []
         if self.last_update is None or now - self.last_update > UPDATE_OVERDUE:
             found.append(f"the last dataset update finished at {self.last_update}")
