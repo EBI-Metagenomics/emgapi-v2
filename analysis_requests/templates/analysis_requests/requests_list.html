@@ -1,5 +1,6 @@
 {% extends "admin/base.html" %}
 {% load request_tags %}
+{% block title %}{{ title }}{% if site_title %} | {{ site_title }}{% endif %}{% endblock %}
 {% comment %}
 Requests list, as the agreed RT Helper design: open tickets grouped by what they need, one row per ticket with its
 next step. The ticket number opens the request page (nothing runs from the list).
