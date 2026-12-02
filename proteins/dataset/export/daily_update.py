@@ -407,25 +407,21 @@ def record_stop(day: date, error: Exception) -> None:
         logger.exception("could not record the stop of the dataset update of %s", day)
 
 
-def record_error(update_id: int, error: Exception, failed: bool) -> None:
-    """Records an error on the update's row, as far as it still can.
+def record_error(update_id: int, error: Exception) -> None:
+    """Marks the update failed with the error, as far as it still can.
 
     Only an update that is not done is marked failed: the condition on status keeps a done update done.
 
     :param update_id: The id of the DatasetUpdate row.
     :param error: The error.
-    :param failed: Whether to mark the update failed. False for an error after the commit.
     """
-    message = f"{type(error).__name__}: {error}"
     try:
-        rows = DatasetUpdate.objects.filter(id=update_id)
-        if failed:
-            rows.filter(status=DatasetUpdate.Status.RUNNING).update(
-                status=DatasetUpdate.Status.FAILED,
-                finished_at=timezone.now(),
-                message=message,
-            )
-        else:
-            rows.update(message=message)
+        DatasetUpdate.objects.filter(
+            id=update_id, status=DatasetUpdate.Status.RUNNING
+        ).update(
+            status=DatasetUpdate.Status.FAILED,
+            finished_at=timezone.now(),
+            message=f"{type(error).__name__}: {error}",
+        )
     except Exception:
         logger.exception("could not record the error on dataset update %s", update_id)

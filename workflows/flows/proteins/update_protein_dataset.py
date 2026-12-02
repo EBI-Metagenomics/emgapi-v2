@@ -113,6 +113,6 @@ def update_protein_dataset():
                 finalise(con, root, update_id, publication)
         except Exception as e:
             # Marks the row failed only if finish_update did not commit.
-            daily_update.record_error(update_id, e, failed=True)
+            daily_update.record_error(update_id, e)
             raise
     logger.info(f"Updated the protein dataset with {day}: {publication.rows}")
