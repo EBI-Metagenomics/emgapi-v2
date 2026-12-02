@@ -1,15 +1,11 @@
-"""The protein dataset's tables: their schemas and sort orders, and the atomic write of a Parquet file.
+"""The protein dataset's tables: their schemas and sort orders.
 
 The lake's tables are made from these schemas, and MGnify v1's copy is a Parquet file in its schema.
 This module does not import Django, so that code outside emgapi-v2 (a protein release, the migration
 from the current protein database) can use the same schemas.
 """
 
-import os
-from pathlib import Path
-
 import pyarrow as pa
-import pyarrow.parquet as pq
 
 HASH = pa.binary(32)
 
@@ -109,40 +105,8 @@ SORT_ORDER = {
     "metadata/assembly_proteins_registry": ["id"],
     "metadata/assemblies": ["id"],
     "metadata/gene_callers": ["id"],
-    "v1/analyses": ["analysis_accession"],
 }
-
-ROW_GROUP_SIZE = 122_880
 
 
 class DatasetError(Exception):
     """The protein dataset is missing or cannot be read."""
-
-
-def write(path: Path, table: str, data: pa.Table) -> None:
-    """Writes `data` to `path` in the table's schema and sort order, all or nothing.
-
-    :param path: The file to write.
-    :param table: The table whose schema and sort order the file has.
-    :param data: The rows.
-    """
-    schema = SCHEMAS[table]
-    data = (
-        data.select(schema.names)
-        .cast(schema)
-        .sort_by([(column, "ascending") for column in SORT_ORDER[table]])
-    )
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp")
-    with open(tmp, "wb") as f:
-        pq.write_table(
-            data,
-            f,
-            row_group_size=ROW_GROUP_SIZE,
-            compression="zstd",
-            compression_level=1,
-            write_statistics=True,
-        )
-        f.flush()
-        os.fsync(f.fileno())
-    tmp.rename(path)
