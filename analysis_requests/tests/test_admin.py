@@ -82,12 +82,19 @@ def test_request_page_shows_cards_and_conversation_newest_first(admin_client):
         reverse("admin:analysis_requests_analysisrequest_page", args=[req.pk])
     ).content.decode()
 
-    assert "#900201 · Assembly + analysis" in page  # analysis type in the title
+    # the card header names the ticket only, linked to its RT page
+    assert ">Ticket #900201</a>" in page
+    assert (
+        "http://fake-rt.example.com/Ticket/Display.html?id=900201" in page
+    )  # settings_test.py
+    assert (
+        "Assembly + analysis · #900201" in page
+    )  # the type stays in the browser tab title
     assert "Next: Not started" in page and "Dismiss" in page
     assert "a.researcher@example.org" in page and "Samples 1–4 are controls." in page
     assert "No MGnify study for PRJEB70011 yet" in page
     # the reply box above the conversation also holds template texts, so look in the conversation only
-    conversation = page[page.index("CONVERSATION") :]
+    conversation = page[page.index('id="conversation-list"') :]
     assert (
         conversation.index("Started assembly")
         < conversation.index("Dear A. Researcher")
@@ -573,17 +580,15 @@ def test_ena_card_says_when_ena_could_not_be_read(admin_client):
 
 
 @pytest.mark.django_db
-def test_header_says_mixed_analysis_type_for_several_types(admin_client):
+def test_tab_title_says_mixed_analysis_type_for_several_types(admin_client):
     req = AnalysisRequest.objects.create(rt_ticket_id=901201, study_accession="PRJEB1")
     req.requested_analyses.create(analysis_type="raw_reads")
     url = reverse("admin:analysis_requests_analysisrequest_page", args=[req.pk])
-    assert (
-        "#901201 · Raw-reads analysis</span>" in admin_client.get(url).content.decode()
-    )
+    assert "Raw-reads analysis · #901201" in admin_client.get(url).content.decode()
 
     req.requested_analyses.create(analysis_type="assembly")
     page = admin_client.get(url).content.decode()
-    assert "#901201 · Mixed analysis type</span>" in page
+    assert "Mixed analysis type · #901201" in page
     assert (
         "Raw-reads analysis + Assembly + analysis" in page
     )  # still listed in the Type row

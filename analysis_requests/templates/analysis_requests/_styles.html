@@ -9,10 +9,10 @@
         --rq-info-bg:#388bfd1a; --rq-info-border:#388bfd66; --rq-hl:#388bfd26; --rq-panel:#0d1117; }
   .rq a { color:var(--rq-link); }
   .rq a.rq-btn { color:var(--rq-text); }  /* buttons that are links look like the other buttons */
-  .rq-grid { display:grid; grid-template-columns:minmax(0, 560px) minmax(0, 1fr); border:1px solid var(--rq-border);
+  .rq-grid { display:grid; grid-template-columns:minmax(0, 644px) minmax(0, 1fr); border:1px solid var(--rq-border);
              border-radius:6px; overflow:hidden; background:var(--rq-panel); }
   @media (max-width: 1100px) { .rq-grid { grid-template-columns:1fr; } }
-  .rq-col { padding:16px 20px; display:flex; flex-direction:column; gap:12px; min-width:0; }
+  .rq-col { padding:16px 20px; display:flex; flex-direction:column; gap:20px; min-width:0; }
   .rq-col + .rq-col { border-left:1px solid var(--rq-border); background:var(--rq-subtle); }
   @media (max-width: 1100px) { .rq-col + .rq-col { border-left:0; border-top:1px solid var(--rq-border); } }
 
@@ -45,7 +45,7 @@
   .dark .rq-chip-gray { color:#9198a1; background:#151b23; border-color:#3d444d; }
   .dark .rq-chip-done { color:#ab7df8; background:#ab7df826; border-color:#ab7df866; }
 
-  .rq-kv { display:grid; grid-template-columns:110px 1fr; gap:6px 12px; font-size:13px; margin:0; }
+  .rq-kv { display:grid; grid-template-columns:110px 1fr; gap:12px 12px; font-size:13px; margin:0; }
   .rq-kv dt { color:var(--rq-muted); } .rq-kv dd { margin:0; overflow-wrap:anywhere; }
   .rq-details summary { cursor:pointer; padding:8px 12px; background:var(--rq-subtle); font-size:13px; font-weight:500;
                         list-style:none; display:flex; justify-content:space-between; }
@@ -57,7 +57,8 @@
   .rq-warn { border:1px solid var(--rq-warn-border); background:var(--rq-warn-bg); border-radius:6px; padding:8px 12px; font-size:13px; }
 
   .rq-sect { font-size:12px; font-weight:600; letter-spacing:.06em; color:var(--rq-muted); display:flex; gap:8px; align-items:center; }
-  .rq-tabs { display:flex; align-items:center; padding:0 8px; background:var(--rq-subtle); border-bottom:1px solid var(--rq-border); }
+  /* The reply card's header matches the other cards' grey headers (.rq-bh): same height, tabs as its title. */
+  .rq-tabs { display:flex; align-items:center; gap:4px; padding:0 12px 0 4px; min-height:40px; background:var(--rq-subtle); border-bottom:1px solid var(--rq-border); }
   .rq-tab { font-size:14px; padding:8px 14px; color:var(--rq-muted); border-bottom:2px solid transparent; margin-bottom:-1px; cursor:pointer; background:none; }
   .rq-tab { white-space:nowrap; flex-shrink:0; }
   .rq-tabs .rq-select { min-width:0; max-width:100%; flex-shrink:1; text-overflow:ellipsis; }
@@ -66,18 +67,12 @@
   .rq-select { padding:2px 6px; font-size:12px; }
   select.rq-select.rq-caret { padding-right:26px; background-position:right 6px center; }
   .rq-textarea { width:100%; min-height:140px; padding:10px 12px; border:0; border-radius:0; resize:vertical; font-family:inherit; }
-  .rq-to { padding:6px 12px; font-size:13px; border-bottom:1px solid var(--rq-border); }
-  .rq-foot { display:flex; align-items:center; gap:12px; padding:8px 12px; border-top:1px solid var(--rq-border); background:var(--rq-subtle); flex-wrap:wrap; }
+  .rq-foot { display:flex; align-items:center; gap:12px; padding:8px 12px; border-top:1px solid var(--rq-border); background:var(--rq-panel); flex-wrap:wrap; }
   .rq-btn { display:inline-flex; align-items:center; font-size:13px; font-weight:500; padding:4px 12px; border-radius:6px;
             border:1px solid var(--rq-border); background:var(--rq-subtle); color:var(--rq-text); cursor:pointer; text-decoration:none !important; }
   .rq-btn-primary { background:#1f883d; border-color:#1f883d; color:#fff !important; }
   .rq-btn[disabled] { opacity:.55; cursor:not-allowed; }
 
-  .rq-msg { border:1px solid var(--rq-border); border-radius:6px; overflow:hidden; background:var(--rq-panel); }
-  .rq-mh { display:flex; align-items:center; gap:8px; padding:6px 12px; background:var(--rq-subtle); border-bottom:1px solid var(--rq-border); font-size:13px; flex-wrap:wrap; }
-  .rq-mh.int { background:#f6f2ff; border-bottom-color:#c297ff66; }
-  .dark .rq-mh.int { background:#ab7df81a; border-bottom-color:#ab7df866; }
-  .rq-mb { padding:10px 12px; font-size:13px; white-space:pre-line; overflow-wrap:anywhere; background:var(--rq-subtle); }  /* same grey as the conversation column */
   .rq-av { width:22px; height:22px; border-radius:50%; background:#ddf4ff; color:#0969da; font-size:10px; font-weight:700;
            display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; }
   .rq-av.ours { background:#dafbe1; color:#1a7f37; }
@@ -149,4 +144,34 @@
   .rq-ok-list li { border-bottom:0; padding:3px 12px; }
   .rq-mg { padding:10px 12px; display:flex; flex-direction:column; gap:2px; border-bottom:1px solid var(--rq-border); }
   .rq-mg:last-child { border-bottom:0; }
+  .rq-tabs .rq-tab { font-size:14px; padding:9px 10px; }
+  .rq-tabs .rq-tab.on { font-weight:600; }
+  .rq-conv { display:flex; flex-direction:column; gap:12px; }
+  /* Folded conversation: a pill button centred on a thin line. */
+  .rq-conv-divider { display:flex; align-items:center; gap:12px; }
+  .rq-conv-divider::before, .rq-conv-divider::after { content:""; flex:1; height:1px; background:var(--rq-border); }
+  .rq-conv-pill { display:inline-flex; align-items:center; gap:6px; padding:4px 14px; border:1px solid var(--rq-border); border-radius:2em;
+    background:var(--rq-panel); color:var(--rq-text); font:inherit; font-size:13px; font-weight:500; cursor:pointer; white-space:nowrap; }
+  .rq-conv-pill:hover { background:var(--rq-subtle); }
+  .rq-conv-pill:focus-visible { outline:2px solid var(--rq-link); outline-offset:2px; }
+  /* Conversation as a timeline: avatars on a thin line, messages without boxes; comments keep a soft purple background. */
+  .rq-conv-list { position:relative; display:flex; flex-direction:column; gap:36px; padding-left:2px; }
+  .rq-conv-list::before { content:""; position:absolute; left:12px; top:8px; bottom:8px; width:2px; background:var(--rq-border); }
+  .rq-tl-item { display:flex; gap:12px; position:relative; }
+  .rq-tl-av { position:relative; z-index:1; box-shadow:0 0 0 4px var(--rq-subtle); }
+  .rq-tl-body { flex:1; min-width:0; display:flex; flex-direction:column; gap:3px; font-size:13px; }
+  .rq-tl-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .rq-tl-text { white-space:pre-line; overflow-wrap:anywhere; }
+  .rq-tl-text.int { background:#f6f2ff; border-radius:6px; padding:6px 10px; }
+  .dark .rq-tl-text.int { background:#ab7df81a; }
+  .rq-clamp { display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; }
+  .rq-tl-more { align-self:flex-start; background:none; border:0; padding:0; color:var(--rq-link); font:inherit; font-size:13px; cursor:pointer; }
+  /* Reply card matched to the ticket card's height (set by the page script on wide screens). */
+  .rq-reply.rq-reply-fixed { display:flex; flex-direction:column; }
+  .rq-reply-fixed .rq-hl-wrap { flex:1; min-height:0; }
+  .rq-reply-fixed .rq-hl-input { height:100%; min-height:0; resize:none; overflow:auto; }
+  .rq-reply-fixed > textarea.rq-textarea { flex:1; min-height:0; resize:none; }
+  /* The ticket card's title links to RT but keeps the title's font and colour. */
+  .rq .rq-title-link, .rq .rq-title-link:visited { color:var(--rq-text); font:inherit; text-decoration:none; }
+  .rq-title-link:hover { text-decoration:underline; }
 </style>

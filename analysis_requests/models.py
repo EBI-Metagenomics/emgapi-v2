@@ -186,6 +186,12 @@ class AnalysisRequest(TimeStampedModel):
         if save:
             self.save(update_fields=["dismissed_next", "updated_at"])
 
+    @property
+    def rt_ticket_url(self) -> str:
+        """The ticket's page in RT's web UI (the REST URL in config is <base>/REST/2.0/)."""
+        base = str(settings.EMG_CONFIG.rt.url).split("/REST/")[0].rstrip("/")
+        return f"{base}/Ticket/Display.html?id={self.rt_ticket_id}"
+
     def is_next_dismissed(self, action: NextAction) -> bool:
         return bool(self.dismissed_next) and self.dismissed_next == action.note_id
 

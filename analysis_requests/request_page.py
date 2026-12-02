@@ -315,7 +315,6 @@ def composer(request: AnalysisRequest, analyses, action: NextAction) -> dict:
 class Message:
     kind: str  # RequestMessage.Kind
     who: str
-    verb: str  # "wrote", "replied by email", …
     sent_at: Optional[datetime]
     text: str
     on_ticket: Optional[
@@ -331,6 +330,11 @@ class Message:
         return self.kind == RequestMessage.Kind.TO_REQUESTER
 
     @property
+    def is_long(self) -> bool:
+        """Folded after four lines on the page, with "Show more"."""
+        return len(self.text) > 320 or self.text.count("\n") > 3
+
+    @property
     def initials(self) -> str:
         if self.is_ours:
             return "MG"
@@ -341,27 +345,16 @@ class Message:
 def _message(m: RequestMessage, request: AnalysisRequest) -> Message:
     requester = request.requester_name or m.author or "Requester"
     if m.kind == RequestMessage.Kind.TO_REQUESTER:
-        who, verb, text = (
-            f"MGnify team ({m.author})" if m.author else "MGnify team",
-            "replied by email",
-            strip_quoted(m.content),
-        )
+        who = f"MGnify team ({m.author})" if m.author else "MGnify team"
+        text = strip_quoted(m.content)
     elif m.kind == RequestMessage.Kind.COMMENT:
-        who, verb, text = (
-            m.author or "Curator",
-            "internal comment",
-            strip_quoted(m.content),
-        )
+        who, text = m.author or "Curator", strip_quoted(m.content)
     elif m.kind == RequestMessage.Kind.REQUEST:
-        who, verb, text = (
-            requester,
-            "opened the request",
-            format_request_form(m.content),
-        )
+        who, text = requester, format_request_form(m.content)
     else:
-        who, verb, text = requester, "wrote", strip_quoted(m.content)
+        who, text = requester, strip_quoted(m.content)
     on_ticket = m.rt_ticket_id if m.rt_ticket_id != request.rt_ticket_id else None
-    return Message(m.kind, who, verb, m.sent_at, text, on_ticket)
+    return Message(m.kind, who, m.sent_at, text, on_ticket)
 
 
 def page_context(request: AnalysisRequest) -> dict:

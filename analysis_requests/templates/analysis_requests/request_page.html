@@ -1,5 +1,6 @@
 {% extends "admin/base.html" %}
 {% load request_tags %}
+{% block title %}{{ title }}{% if site_title %} | {{ site_title }}{% endif %}{% endblock %}
 {% comment %}
 Request page, laid out as the agreed RT Helper mockup (P1): "Next: …" note on top, request info left,
 conversation right (reply / comment box on top, newest first). ENA checks and Prefect cards come later.
@@ -28,16 +29,15 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
   <div class="rq-grid">
     {# ---------- request info ---------- #}
     <div class="rq-col">
-      <div class="rq-box">
+      <div class="rq-box" id="rq-ticket-card">
         <div class="rq-bh">
-          <span>#{{ req.rt_ticket_id }} · {{ header_type }}</span>
-          <span class="rq-small rq-muted rq-normal"><a href="{{ edit_url }}" x-on:click.prevent="editOpen = true">Edit</a>{% if req.rt_owner %} · owner {{ req.rt_owner }}{% endif %}</span>
+          <a class="rq-title-link" href="{{ req.rt_ticket_url }}" target="_blank" rel="noopener" title="Open in RT">Ticket #{{ req.rt_ticket_id }}</a>
+          <span class="rq-small rq-muted rq-normal"><a href="{{ edit_url }}" x-on:click.prevent="editOpen = true">Edit</a></span>
         </div>
         <div class="rq-bb">
           <div class="rq-row">
             <span class="rq-chip {{ status_chip.css }}">{{ status_chip.label }}</span>
             <span class="rq-chip {% if req.is_private %}rq-chip-priv{% else %}rq-chip-pub{% endif %}">{% if req.is_private %}private{% else %}public{% endif %}</span>
-            {% if opened %}<span class="rq-small rq-muted">opened {{ opened|ago }}</span>{% endif %}
           </div>
 
           {% if req.rt_parse_warnings %}
@@ -51,6 +51,10 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
             <dd>{{ types }}</dd>
             <dt>Privacy</dt>
             <dd>{% if req.is_private %}private{% else %}public{% endif %}</dd>
+            <dt>Owner</dt>
+            <dd>{{ req.rt_owner|default:"—" }}</dd>
+            <dt>Opened</dt>
+            <dd>{% if opened %}<span title="{{ opened }}">{{ opened|ago }}</span>{% else %}—{% endif %}</dd>
             <dt>Requester</dt>
             <dd>{{ req.requester_name|default:"—" }}</dd>
             <dt>Email</dt>
@@ -160,7 +164,7 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
       {{ composer.texts|json_script:"rq-template-texts" }}
       {{ composer.resolve|json_script:"rq-template-resolve" }}
       {{ composer.highlights|json_script:"rq-template-highlights" }}
-      <form class="rq-box" method="post" action="{{ send_url }}"
+      <form class="rq-box rq-reply" id="rq-reply-card" method="post" action="{{ send_url }}"
             x-data="{ tab: 'reply', tpl: '{{ composer.suggested }}', reply: '', comment: '', resolve: false,
                       texts: JSON.parse(document.getElementById('rq-template-texts').textContent),
                       resolves: JSON.parse(document.getElementById('rq-template-resolve').textContent),
@@ -183,7 +187,6 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
             {% endfor %}
           </select>
         </div>
-        <div class="rq-to rq-muted" x-show="tab === 'reply'">To <span style="color:var(--rq-text)">{{ req.requester_name|default:"the requester" }}{% if req.requester_email %} &lt;{{ req.requester_email }}&gt;{% endif %}</span></div>
         <div class="rq-hl-wrap" x-show="tab === 'reply'">
           <div class="rq-hl-layer" aria-hidden="true" x-ref="layer" x-html="marked()"></div>
           <textarea class="rq-textarea rq-hl-input" name="text" x-model="reply" :disabled="tab !== 'reply'" rows="12"
@@ -198,23 +201,37 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
         </div>
       </form>
 
-      <div class="rq-sect">CONVERSATION <span class="rq-chip rq-chip-gray">{{ conversation|length }}</span><span style="flex:1"></span><span class="rq-small rq-normal" style="letter-spacing:0">newest first</span></div>
-
+      <div class="rq-conv" x-data="{ showConv: false }">
+      <div class="rq-conv-divider" id="conversation">
+        {% if conversation %}
+          <button type="button" class="rq-conv-pill" x-on:click="showConv = !showConv" :aria-expanded="showConv.toString()" aria-controls="conversation-list">
+            <span x-text="showConv ? 'Hide messages' : 'Show {{ conversation|length }} message{{ conversation|length|pluralize }}'">Show {{ conversation|length }} message{{ conversation|length|pluralize }}</span>
+            <span aria-hidden="true" x-text="showConv ? '▴' : '▾'">▾</span>
+          </button>
+        {% else %}
+          <span class="rq-small rq-muted">No messages yet. They appear after the next RT sync.</span>
+        {% endif %}
+      </div>
+      <div class="rq-conv-list" id="conversation-list" x-show="showConv" x-cloak>
       {% for m in conversation %}
-        <div class="rq-msg">
-          <div class="rq-mh {% if m.is_comment %}int{% endif %}">
-            <span class="rq-av {% if m.is_ours %}ours{% elif m.is_comment %}int{% endif %}">{{ m.initials }}</span>
-            <b>{{ m.who }}</b>
-            {% if m.is_comment %}<span class="rq-chip rq-chip-int">internal comment</span>{% else %}<span class="rq-muted">{{ m.verb }}</span>{% endif %}
-            {% if m.sent_at %}<span class="rq-muted" title="{{ m.sent_at }}">· {{ m.sent_at|ago }}</span>{% endif %}
-            {% if m.on_ticket %}<span class="rq-small rq-muted">on merged #{{ m.on_ticket }}</span>{% endif %}
-            <span style="flex:1"></span>
+        <div class="rq-tl-item" {% if m.is_long %}x-data="{ more: false }"{% endif %}>
+          <span class="rq-av rq-tl-av {% if m.is_ours %}ours{% elif m.is_comment %}int{% endif %}">{{ m.initials }}</span>
+          <div class="rq-tl-body">
+            <div class="rq-tl-head">
+              <b>{{ m.who }}</b>
+              {% if m.is_comment %}<span class="rq-chip rq-chip-int">internal comment</span>{% endif %}
+              {% if m.sent_at %}<span class="rq-muted" title="{{ m.sent_at }}">· {{ m.sent_at|ago }}</span>{% endif %}
+              {% if m.on_ticket %}<span class="rq-small rq-muted">on merged #{{ m.on_ticket }}</span>{% endif %}
+            </div>
+            <div class="rq-tl-text {% if m.is_comment %}int{% endif %}" {% if m.is_long %}:class="more ? '' : 'rq-clamp'"{% endif %}>{{ m.text|default:"(no text)" }}</div>
+            {% if m.is_long %}<button type="button" class="rq-tl-more" x-on:click="more = !more" x-text="more ? 'Show less' : 'Show more'">Show more</button>{% endif %}
           </div>
-          <div class="rq-mb">{{ m.text|default:"(no text)" }}</div>
         </div>
       {% empty %}
         <div class="rq-small rq-muted">No messages yet. They appear after the next RT sync.</div>
       {% endfor %}
+      </div>
+      </div>
     </div>
   </div>
 
@@ -278,6 +295,30 @@ conversation right (reply / comment box on top, newest first). ENA checks and Pr
     fetch(box.dataset.url, { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRFToken': token ? token.value : '' } })
       .then(r => { if (r.ok) { location.reload(); } else { box.textContent = 'Could not run the ENA checks. Use ↻ to try again.'; } })
       .catch(() => { box.textContent = 'Could not run the ENA checks. Use ↻ to try again.'; });
+  })();
+</script>
+<script>
+  // Side by side, the reply card is as tall as the ticket card with its notes closed (opening the notes
+  // does not grow the reply card); its text box takes the space left.
+  (function () {
+    const ticket = document.getElementById("rq-ticket-card");
+    const reply = document.getElementById("rq-reply-card");
+    if (!ticket || !reply || !window.ResizeObserver) return;
+    const notes = ticket.querySelector("details.rq-details");
+    const twoColumns = window.matchMedia("(min-width: 1101px)");
+    const closedHeight = () => {
+      let h = ticket.offsetHeight;
+      // Closed, the notes box is its summary plus its 2px border; open, the summary also gets a 1px bottom border.
+      if (notes && notes.open) h -= notes.offsetHeight - (notes.querySelector("summary").offsetHeight - 1 + 2);
+      return h;
+    };
+    const fit = () => {
+      reply.style.height = twoColumns.matches ? closedHeight() + "px" : "";
+      reply.classList.toggle("rq-reply-fixed", twoColumns.matches);
+    };
+    new ResizeObserver(fit).observe(ticket);
+    twoColumns.addEventListener("change", fit);
+    fit();
   })();
 </script>
 {% endblock %}
