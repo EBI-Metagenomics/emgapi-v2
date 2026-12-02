@@ -108,6 +108,9 @@ def connect(
 def create(root: Path) -> None:
     """Makes an empty lake, with every table and no publication.
 
+    It is how each lake is made, so that all have the same tables and options: the tests' lakes, a dev
+    instance's, and the production lake, made once by the migration from the current protein database.
+
     :param root: The protein dataset's directory, which must not have a lake yet.
     """
     if (root / CATALOGUE).exists():
@@ -202,7 +205,8 @@ def publications(con: duckdb.DuckDBPyConnection) -> list[Publication]:
 def latest_done(con: duckdb.DuckDBPyConnection, done: set[UUID]) -> int:
     """The snapshot of the newest publication that dataset_update records as done, which readers read.
 
-    The latest snapshot will not do: it may be an attempt's that is not done yet.
+    The latest snapshot will not do: it may be an attempt's that is not done yet. Only the tests call it
+    in emgapi-v2: the protein release's dump reads the dataset at this snapshot.
 
     :param con: A connection from connect().
     :param done: The UUIDs of the done rows of dataset_update.
