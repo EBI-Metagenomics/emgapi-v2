@@ -621,9 +621,8 @@ def test_prefect_analyse_amplicon_flow(
     prefect_harness,
     httpx_mock,
     ena_any_sample_metadata,
-    mock_cluster_can_accept_jobs_yes,
-    mock_start_cluster_job,
-    mock_check_cluster_job_all_completed,
+    mock_job_process,
+    mock_process_completion,
     raw_read_ena_study,
     mock_suspend_flow_run,
     admin_user,
@@ -1088,8 +1087,8 @@ def test_prefect_analyse_amplicon_flow(
     # RUN MAIN FLOW
     analysis_amplicon_study(study_accession=study_accession)
 
-    mock_start_cluster_job.assert_called()
-    mock_check_cluster_job_all_completed.assert_called()
+    mock_job_process.assert_called()
+    mock_process_completion.assert_called()
     mock_suspend_flow_run.assert_called()
 
     # Check samplesheet
@@ -1178,6 +1177,16 @@ def test_prefect_analyse_amplicon_flow(
     ][analyses.models.Analysis.TaxonomySources.SSU.value]
     assert len(ssu) == 3
     assert ssu[0]["organism"] == "sk__Bacteria;k__;p__Bacillota;c__Bacilli"
+
+    # Download paths are relative to the analysis' results dir: an absolute one becomes
+    # a URL into the pipeline's workdir, which is not served.
+    downloads = analysis_which_should_have_taxonomies_imported.downloads_as_objects
+    assert downloads
+    assert not [dl.path for dl in downloads if Path(dl.path).is_absolute()]
+    asv_sequences = [dl for dl in downloads if dl.download_group == "asv.sequences"]
+    assert [str(dl.path) for dl in asv_sequences] == [
+        f"asv/{amplicon_run_all_results}_asv_seqs.fasta"
+    ]
 
     assert (
         analysis_which_should_have_taxonomies_imported.KnownMetadataKeys.MARKER_GENE_SUMMARY
@@ -1425,9 +1434,8 @@ def test_prefect_analyse_amplicon_flow_private_data(
     prefect_harness,
     httpx_mock,
     ena_any_sample_metadata,
-    mock_cluster_can_accept_jobs_yes,
-    mock_start_cluster_job,
-    mock_check_cluster_job_all_completed,
+    mock_job_process,
+    mock_process_completion,
     mock_suspend_flow_run,
     admin_user,
     top_level_biomes,
@@ -1627,8 +1635,8 @@ def test_prefect_analyse_amplicon_flow_private_data(
     # RUN MAIN FLOW
     analysis_amplicon_study(study_accession=study_accession)
 
-    mock_start_cluster_job.assert_called()
-    mock_check_cluster_job_all_completed.assert_called()
+    mock_job_process.assert_called()
+    mock_process_completion.assert_called()
     mock_suspend_flow_run.assert_called()
 
     assembly_samplesheet_table = Artifact.get(

@@ -29,6 +29,9 @@ fileignoreconfig:
 - filename: analyses/models.py
   allowed_patterns: [key]
 
+- filename: analyses/management/commands/add_pipeline_to_study_downloads_download_groups.py
+  allowed_patterns: ["key=lambda"]
+
 - filename: analyses/management/commands/merge_assemblies_duplicates.py
   checksum: 88d8816aedddb6d0303df338854a283092fbc2d697fc08d37f5838d3423814af
 
@@ -93,13 +96,13 @@ fileignoreconfig:
   allowed_patterns: [key]
 
 - filename: emgapiv2/config.py
-  checksum: b6bc03362b039fd6854c0a945846b06cc1ca680400cdd0292420c85f676aa90f
+  checksum: 9cf7ce816ace8551e4f3e12195fd8f9a76f48167779315179037b67c0ff2f0f2
 
 - filename: emgapiv2/settings.py
   checksum: 11f68dc2264602c1c56b1b25ecfbe6a1ef7489ec40d53c47859089dd9d9bb834
 
 - filename: emgapiv2/settings_test.py
-  checksum: 4af9f4bfad8819f761227fc67233df93b82eda6013ed3958db3d5bdc4bcedde2
+  checksum: d77f6f13baaccf63b9b6b6938dcf13fb9e9efa8cd77fafc76e398210de67730a
 
 - filename: emgapiv2/test_utils.py
   checksum: ab3eefe0d1b722d23b8dd55ba55a364e5f6593403f0d96898d0745c900f7926f
@@ -268,7 +271,7 @@ fileignoreconfig:
   checksum: 8ad9be595fec33682cd1c23db036ac27453692e0a2b71bf80b104117f0bfbd6f
 
 - filename: workflows/flows/upload_assembly.py
-  allowed_patterns: [key]
+  allowed_patterns: [key, ENA_WEBIN_PASSWORD=EMG_CONFIG.webin.emg_webin_password]
 
 - filename: workflows/prefect_utils/slurm_flow.py
   allowed_patterns: [key]
@@ -292,7 +295,7 @@ fileignoreconfig:
   checksum: cc0bc943f33aeac170673cb07d5e3b9b284d772fab495ec63de88974a41d22de
 
 - filename: workflows/flows/analysis/assembly/flows/run_assembly_analysis_pipeline_batch.py
-  checksum: f4d17e99ffa7780ec7082ed9782cc1dac32f6611cae4fa4f1d3412ea2e963cb0
+  checksum: 7ccda8a862b4cb82b6ed96c53bb119780ba7bf1f8bf89d5184dc9d2107af0025
 
 - filename: workflows/flows/analysis/assembly/flows/import_out_of_production_assembly_analysis_results.py
   allowed_patterns: [key]

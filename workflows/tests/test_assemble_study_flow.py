@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pandas as pd
 import pytest
 from django.conf import settings
+from prefect import flow
 from prefect.artifacts import Artifact
 from pydantic import BaseModel
 
@@ -160,9 +161,8 @@ def test_prefect_assemble_study_flow(
     httpx_mock,
     ena_any_sample_metadata,
     mock_suspend_flow_run,
-    mock_cluster_can_accept_jobs_yes,
-    mock_start_cluster_job,
-    mock_check_cluster_job_all_completed,
+    mock_job_process,
+    mock_process_completion,
     top_level_biomes,
     assemblers,
     admin_user,
@@ -486,8 +486,8 @@ def test_prefect_assemble_study_flow(
 
     ### MOCKS WERE ALL CALLED ###
     mock_suspend_flow_run.assert_called()
-    mock_start_cluster_job.assert_called()
-    mock_check_cluster_job_all_completed.assert_called()
+    mock_job_process.assert_called()
+    mock_process_completion.assert_called()
 
     ### CLUSTER JOBS WERE SUBMITTED AND LOGGED AS EXPECTED ###
     assembly_samplesheet_table = Artifact.get("miassembler-initial-sample-sheet")
@@ -687,9 +687,8 @@ def test_prefect_assemble_private_study_flow(
     ena_any_sample_metadata,
     httpx_mock,
     mock_suspend_flow_run,
-    mock_cluster_can_accept_jobs_yes,
-    mock_start_cluster_job,
-    mock_check_cluster_job_all_completed,
+    mock_job_process,
+    mock_process_completion,
     top_level_biomes,
     assemblers,
     admin_user,
@@ -904,9 +903,8 @@ def test_assembly_statuses(prefect_harness, mgnify_assemblies):
 def test_assembler_changed_in_samplesheet(
     prefect_harness,
     mgnify_assemblies,
-    mock_cluster_can_accept_jobs_yes,
-    mock_start_cluster_job,
-    mock_check_cluster_job_all_completed,
+    mock_job_process,
+    mock_process_completion,
     top_level_biomes,
 ):
     # all assemblies should be initially metaspades, except one which was initially megahit
@@ -1087,6 +1085,7 @@ def test_reference_genome_selection(prefect_harness, mgnify_assemblies, caplog):
     assert ref.startswith("chicken")
 
 
+@flow
 def _run_samplesheet_with_reports(
     tmp_path: Path,
     study: analyses.models.Study,
@@ -1123,9 +1122,8 @@ def _run_samplesheet_with_reports(
 def test_run_assembler_for_samplesheet_all_runs_qc_failed(
     prefect_harness,
     mgnify_assemblies,
-    mock_cluster_can_accept_jobs_yes,
-    mock_start_cluster_job,
-    mock_check_cluster_job_all_completed,
+    mock_job_process,
+    mock_process_completion,
     tmp_path,
     assembled_runs_csv_content,
 ):
@@ -1154,9 +1152,8 @@ def test_run_assembler_for_samplesheet_all_runs_qc_failed(
 def test_run_assembler_for_samplesheet_missing_assembled_runs_csv_not_all_qc_failed(
     prefect_harness,
     mgnify_assemblies,
-    mock_cluster_can_accept_jobs_yes,
-    mock_start_cluster_job,
-    mock_check_cluster_job_all_completed,
+    mock_job_process,
+    mock_process_completion,
     tmp_path,
 ):
     """
@@ -1180,3 +1177,24 @@ def test_run_assembler_for_samplesheet_missing_assembled_runs_csv_not_all_qc_fai
             assembly.status["assembly_failed_reason"]
             == f"The miassembler output is missing the {tmp_path / 'out' / 'assembled_runs.csv'} file."
         )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_assembler_process_failure_propagates(
+    prefect_harness, mgnify_assemblies, tmp_path
+):
+    """Mark failed assemblies and propagate the process failure."""
+    from workflows.prefect_utils.slurm_flow import (
+        SubprocessFailedException,
+    )
+
+    error = SubprocessFailedException(123, 7)
+    study = mgnify_assemblies[0].reads_study
+    with patch(
+        "workflows.flows.assemble_study_tasks.assemble_samplesheets.run_cluster_job",
+        side_effect=error,
+    ):
+        with pytest.raises(type(error)):
+            _run_samplesheet_with_reports(tmp_path, study, {})
+    for assembly in study.assemblies_reads.all():
+        assert assembly.status[assembly.AssemblyStates.ASSEMBLY_FAILED]

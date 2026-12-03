@@ -249,10 +249,12 @@ class AssemblyAnalysisBatchAnalysisAdmin(ModelAdmin):
         :param request: Django admin request
         :param queryset: Selected AssemblyAnalysisBatchAnalysis objects
         """
+        # Collect the affected batches before updating in case
+        # the queryset is filtered on the status being changed
+        affected_batches = set(queryset.values_list("batch_id", flat=True))
         count = queryset.update(asa_status=AssemblyAnalysisPipelineStatus.PENDING)
 
         # Update counts for affected batches
-        affected_batches = set(queryset.values_list("batch_id", flat=True))
         for batch_id in affected_batches:
             batch = AssemblyAnalysisBatch.objects.get(id=batch_id)
             batch.update_pipeline_status_counts(AssemblyAnalysisPipeline.ASA)
@@ -273,10 +275,12 @@ class AssemblyAnalysisBatchAnalysisAdmin(ModelAdmin):
         :param request: Django admin request
         :param queryset: Selected AssemblyAnalysisBatchAnalysis objects
         """
+        # Collect the affected batches before updating in case
+        # the queryset is filtered on the status being changed
+        affected_batches = set(queryset.values_list("batch_id", flat=True))
         count = queryset.update(virify_status=AssemblyAnalysisPipelineStatus.PENDING)
 
         # Update counts for affected batches
-        affected_batches = set(queryset.values_list("batch_id", flat=True))
         for batch_id in affected_batches:
             batch = AssemblyAnalysisBatch.objects.get(id=batch_id)
             batch.update_pipeline_status_counts(AssemblyAnalysisPipeline.VIRIFY)
@@ -297,10 +301,12 @@ class AssemblyAnalysisBatchAnalysisAdmin(ModelAdmin):
         :param request: Django admin request
         :param queryset: Selected AssemblyAnalysisBatchAnalysis objects
         """
+        # Collect the affected batches before updating in case
+        # the queryset is filtered on the status being changed
+        affected_batches = set(queryset.values_list("batch_id", flat=True))
         count = queryset.update(map_status=AssemblyAnalysisPipelineStatus.PENDING)
 
         # Update counts for affected batches
-        affected_batches = set(queryset.values_list("batch_id", flat=True))
         for batch_id in affected_batches:
             batch = AssemblyAnalysisBatch.objects.get(id=batch_id)
             batch.update_pipeline_status_counts(AssemblyAnalysisPipeline.MAP)
@@ -320,6 +326,9 @@ class AssemblyAnalysisBatchAnalysisAdmin(ModelAdmin):
         :param request: Django admin request
         :param queryset: Selected AssemblyAnalysisBatchAnalysis objects
         """
+        # Collect the affected batches before updating in case
+        # the queryset is filtered on the status being changed
+        affected_batches = set(queryset.values_list("batch_id", flat=True))
         count = queryset.update(
             asa_status=AssemblyAnalysisPipelineStatus.PENDING,
             virify_status=AssemblyAnalysisPipelineStatus.PENDING,
@@ -327,7 +336,6 @@ class AssemblyAnalysisBatchAnalysisAdmin(ModelAdmin):
         )
 
         # Update counts for affected batches
-        affected_batches = set(queryset.values_list("batch_id", flat=True))
         for batch_id in affected_batches:
             batch = AssemblyAnalysisBatch.objects.get(id=batch_id)
             batch.update_pipeline_status_counts(AssemblyAnalysisPipeline.ASA)
