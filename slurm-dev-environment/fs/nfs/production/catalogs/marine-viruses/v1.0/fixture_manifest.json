@@ -13,8 +13,8 @@
       "sha256": "3b9e6253ab015ba1dc08a2815e29682de499d428e0c92e4d7d88daf7fb7521c0"
     },
     "catalogue.json": {
-      "bytes": 310,
-      "sha256": "b56d1530ee0ad3c1c3f18e404f1782e540feb0bdeb007007ca3c0ee8a7616073"
+      "bytes": 348,
+      "sha256": "4bb1214f1ca03b33351df237ae198aab8b64bcddd41da8212fa8b8b8f9775b92"
     },
     "plasmids/cluster_representatives/functional_annotation/amr/integrated_plasmids.gff": {
       "bytes": 482,
@@ -404,15 +404,15 @@
       "bytes": 26556,
       "sha256": "5af5ecac6aeb444806757ba70c41fd9ed5c829e7a9ad1e85dab27811bc5fc7e2"
     },
-    "viruses/virus.faa.gz": {
+    "viruses/viral_sequences.faa.gz": {
       "bytes": 9367,
       "sha256": "9530fb7dcfd316591889c34c2250b888fbf4c01c8403a4000916fb1f2e59c089"
     },
-    "viruses/virus.fna.gz": {
+    "viruses/viral_sequences.fna.gz": {
       "bytes": 19543,
       "sha256": "c05714cb1e6c61eab27940e729c58594609de68c84b8f3bea9428e560c29099b"
     },
-    "viruses/virus.gff.gz": {
+    "viruses/viral_sequences.gff.gz": {
       "bytes": 2925,
       "sha256": "cfe66bd542efd40eb68b1db496f935a4f0805629b96bd27f1f37885034dcf2d0"
     },
