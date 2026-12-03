@@ -74,7 +74,7 @@ The schedules are inactive until cutover, and the protein ingestion is off until
 - an assembly proteins record has an MGYA that is in neither emgapi-v2 nor MGnify v1, so releases publish none of its proteins;
 - no MGYA's metadata is from MGnify v1 any more, and the protein dataset still has its copy of v1, `v1/analyses.parquet`.
 
-**During a release**, pause the schedule of `update_protein_dataset_deployment`, check that it is not running, and resume it once the release no longer reads the protein dataset.
+**A release** does not pause the update. The release pipeline's dump opens the lake read-only, so the two take turns: an update that starts while the dump reads ends as `Skipped`, and the next update takes everything staged.
 
 ## Failures
 
