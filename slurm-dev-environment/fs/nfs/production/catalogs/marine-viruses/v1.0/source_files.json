@@ -100,9 +100,9 @@
   "viruses/prophage.faa.gz",
   "viruses/prophage.fna.gz",
   "viruses/prophage.gff.gz",
-  "viruses/virus.faa.gz",
-  "viruses/virus.fna.gz",
-  "viruses/virus.gff.gz",
+  "viruses/viral_sequences.faa.gz",
+  "viruses/viral_sequences.fna.gz",
+  "viruses/viral_sequences.gff.gz",
   "viruses/viruses-all-metadata.tsv.gz",
   "viruses/viruses-cluster-stats.tsv.gz",
   "viruses/viruses.fasta.gz"

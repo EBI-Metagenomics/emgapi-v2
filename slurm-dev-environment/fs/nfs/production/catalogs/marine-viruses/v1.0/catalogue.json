@@ -10,5 +10,6 @@
   "qc_excluded_sequences": 0,
   "number_of_biomes": 1,
   "total_proteins_viruses": 415,
+  "total_proteins_viruses_reps": 287,
   "total_proteins_plasmids": 13
 }
