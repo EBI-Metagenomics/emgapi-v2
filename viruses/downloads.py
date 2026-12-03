@@ -12,10 +12,47 @@ from analyses.base_models.with_downloads_models import (
 # Match the catalogue designs; raw tool outputs remain available through FTP.
 # Each tuple contains a release-relative path, a card label, and a description.
 DOWNLOAD_GROUPS = [
+    *[
+        (
+            f"viruses.{group}",
+            DownloadType.SEQUENCE_DATA,
+            [
+                (
+                    f"viruses/{prefix}.gff.gz",
+                    f"{label} genes",
+                    f"Gene coordinates on {description}.",
+                ),
+                (
+                    f"viruses/{prefix}.fna.gz",
+                    f"{label} nucleotide sequences",
+                    f"Nucleotide sequences of {description}.",
+                ),
+                (
+                    f"viruses/{prefix}.faa.gz",
+                    f"{label} proteins",
+                    f"Proteins predicted on {description}.",
+                ),
+            ],
+        )
+        for group, prefix, label, description in [
+            (
+                "all_sequences",
+                "viral_sequences",
+                "Viral sequence",
+                "all viral sequences",
+            ),
+            ("prophages", "prophage", "Prophage", "all prophages"),
+        ]
+    ],
     (
         "viruses.coding_sequences",
         DownloadType.CODING_SEQUENCES,
         [
+            (
+                "viruses/cluster_representatives/viruses_final.gff.gz",
+                "Annotated viral representative genes",
+                "Gene coordinates with taxonomy and functional annotations.",
+            ),
             (
                 "viruses/cluster_representatives/viruses.fasta.gz",
                 "Viral representative nucleotide sequences",
@@ -25,11 +62,6 @@ DOWNLOAD_GROUPS = [
                 "viruses/cluster_representatives/viruses.faa.gz",
                 "Viral representative proteins",
                 "Proteins predicted on the viral cluster representatives.",
-            ),
-            (
-                "viruses/cluster_representatives/viruses_final.gff.gz",
-                "Annotated viral representative genes",
-                "Gene coordinates with taxonomy and functional annotations.",
             ),
         ],
     ),
@@ -99,17 +131,52 @@ DOWNLOAD_GROUPS = [
                 "CRISPR predicted hosts",
                 "SpacePHARER host predictions from CRISPR spacer matches.",
             ),
+            (
+                "viruses/cluster_representatives/host_detection/source_genomes/website/viruses_reps_source_reduced_sankey.html",
+                "Source taxonomy Sankey",
+                "Interactive Sankey plot of the source taxonomy of viral cluster representatives.",
+            ),
+            (
+                "viruses/cluster_representatives/host_detection/source_genomes/website/viruses_reps_source_reduced_krona.html",
+                "Source taxonomy Krona",
+                "Interactive source taxonomy of viral cluster representatives.",
+            ),
+            (
+                "viruses/cluster_representatives/host_detection/spacepharer/website/spacepharer_reduced_sankey.html",
+                "CRISPR host predictions Sankey",
+                "Interactive Sankey plot of CRISPR-predicted hosts.",
+            ),
+            (
+                "viruses/cluster_representatives/host_detection/spacepharer/website/spacepharer_reduced_krona.html",
+                "CRISPR host predictions Krona",
+                "Interactive taxonomy of CRISPR-predicted hosts.",
+            ),
+            (
+                "viruses/cluster_representatives/host_detection/iphop/website/iphop_genus_reduced_sankey.html",
+                "iPHoP host genera Sankey",
+                "Interactive Sankey plot of iPHoP-predicted host genera.",
+            ),
+            (
+                "viruses/cluster_representatives/host_detection/iphop/website/iphop_genus_reduced_krona.html",
+                "iPHoP host genera Krona",
+                "Interactive taxonomy of iPHoP-predicted host genera.",
+            ),
+            (
+                "viruses/cluster_representatives/host_detection/iphop/website/iphop_genome_reduced_sankey.html",
+                "iPHoP host genomes Sankey",
+                "Interactive Sankey plot of iPHoP-predicted host genomes.",
+            ),
+            (
+                "viruses/cluster_representatives/host_detection/iphop/website/iphop_genome_reduced_krona.html",
+                "iPHoP host genomes Krona",
+                "Interactive taxonomy of iPHoP-predicted host genomes.",
+            ),
         ],
     ),
     (
         "viruses.functional_annotation",
         DownloadType.FUNCTIONAL_ANALYSIS,
         [
-            (
-                "viruses/cluster_representatives/functional_annotation/amr/viruses.tsv",
-                "Viral antimicrobial resistance",
-                "AMR genes from AMRFinderPlus, DeepARG and RGI.",
-            ),
             (
                 "viruses/cluster_representatives/functional_annotation/hmmer/VOG_summary.tsv.gz",
                 "VOG annotation summary",
@@ -141,6 +208,38 @@ DOWNLOAD_GROUPS = [
                 "HMMER hits against CAZy profiles.",
             ),
             (
+                "viruses/cluster_representatives/functional_annotation/viruses_reps_high_quality_annotated.gff.gz",
+                "Annotated high-quality cluster representatives",
+                "Genes and functional annotations of high-quality viral cluster representatives.",
+            ),
+            (
+                "viruses/cluster_representatives/functional_annotation/website/viruses_reps_high_quality_annotation_stats.tsv",
+                "High-quality representatives annotation statistics",
+                "Proteins of high-quality viral cluster representatives annotated by each database.",
+            ),
+            (
+                "viruses/cluster_representatives/functional_annotation/website/viruses_reps_annotation_stats.tsv",
+                "All representatives annotation statistics",
+                "Proteins of all viral cluster representatives annotated by each database.",
+            ),
+        ],
+    ),
+    (
+        "viruses.antimicrobial_resistance",
+        DownloadType.FUNCTIONAL_ANALYSIS,
+        [
+            (
+                "viruses/cluster_representatives/functional_annotation/amr/viruses.tsv",
+                "Viral antimicrobial resistance",
+                "AMR genes from AMRFinderPlus, DeepARG and RGI.",
+            ),
+        ],
+    ),
+    (
+        "viruses.lifestyle",
+        DownloadType.FUNCTIONAL_ANALYSIS,
+        [
+            (
                 "viruses/cluster_representatives/functional_annotation/lifestyle/viruses.bacphlip.gz",
                 "Viral lifestyle",
                 "Virulent or temperate lifestyle predicted with BACPHLIP.",
@@ -155,6 +254,47 @@ DOWNLOAD_GROUPS = [
                 "viruses/cluster_representatives/protein_clusters_phammseqs/viruses_phams.tsv",
                 "Viral protein families",
                 "Protein family membership and functions from PhaMMseqs.",
+            ),
+            (
+                "viruses/cluster_representatives/protein_clusters_phammseqs/website/viruses_clustering_stats.tsv",
+                "Protein clustering statistics",
+                "Summary statistics of protein clustering with PhaMMseqs.",
+            ),
+            (
+                "viruses/cluster_representatives/protein_clusters_phammseqs/website/viruses_top_functions.tsv",
+                "Top protein functions",
+                "Most frequent protein functions with their protein and cluster counts.",
+            ),
+            (
+                "viruses/cluster_representatives/protein_clusters_phammseqs/website/viruses_cluster_size_distribution.tsv",
+                "Protein cluster size distribution",
+                "Number of clusters and proteins for each cluster size.",
+            ),
+            (
+                "viruses/cluster_representatives/protein_clusters_phammseqs/website/viruses_cluster_function_purity.tsv",
+                "Protein cluster function purity",
+                "Dominant function of each protein cluster and the share of annotated proteins that carry it.",
+            ),
+        ],
+    ),
+    (
+        "plasmids.all_sequences",
+        DownloadType.SEQUENCE_DATA,
+        [
+            (
+                "plasmids/plasmids.gff.gz",
+                "Plasmid sequence genes",
+                "Gene coordinates on all plasmid sequences.",
+            ),
+            (
+                "plasmids/plasmids.fna.gz",
+                "Plasmid sequence nucleotide sequences",
+                "Nucleotide sequences of all plasmid sequences.",
+            ),
+            (
+                "plasmids/plasmids.faa.gz",
+                "Plasmid sequence proteins",
+                "Proteins predicted on all plasmid sequences.",
             ),
         ],
     ),
@@ -191,9 +331,56 @@ DOWNLOAD_GROUPS = [
         ],
     ),
     (
+        "plasmids.host_taxonomy",
+        DownloadType.TAXONOMIC_ANALYSIS,
+        [
+            (
+                "plasmids/cluster_representatives/host_detection/source_genomes/website/plasmids_reps_source_reduced_sankey.html",
+                "Plasmid source taxonomy Sankey",
+                "Interactive Sankey plot of the source taxonomy of plasmid cluster representatives.",
+            ),
+            (
+                "plasmids/cluster_representatives/host_detection/source_genomes/website/plasmids_reps_source_reduced_krona.html",
+                "Plasmid source taxonomy Krona",
+                "Interactive source taxonomy of plasmid cluster representatives.",
+            ),
+        ],
+    ),
+    (
+        "plasmids.protein_catalogue",
+        DownloadType.FUNCTIONAL_ANALYSIS,
+        [
+            (
+                "plasmids/cluster_representatives/protein_clusters_mmseqs/website/plasmids_clustering_stats.tsv",
+                "Protein clustering statistics",
+                "Summary statistics of plasmid protein clustering with MMseqs2.",
+            ),
+            (
+                "plasmids/cluster_representatives/protein_clusters_mmseqs/website/plasmids_top_functions.tsv",
+                "Top protein functions",
+                "Most frequent plasmid protein functions with their protein and cluster counts.",
+            ),
+            (
+                "plasmids/cluster_representatives/protein_clusters_mmseqs/website/plasmids_cluster_size_distribution.tsv",
+                "Protein cluster size distribution",
+                "Number of clusters and proteins for each cluster size.",
+            ),
+            (
+                "plasmids/cluster_representatives/protein_clusters_mmseqs/website/plasmids_cluster_function_purity.tsv",
+                "Protein cluster function purity",
+                "Dominant function of each protein cluster and the share of annotated proteins that carry it.",
+            ),
+        ],
+    ),
+    (
         "plasmids.functional_annotation",
         DownloadType.FUNCTIONAL_ANALYSIS,
         [
+            (
+                "plasmids/cluster_representatives/functional_annotation/website/plasmids_reps_annotation_stats.tsv",
+                "All representatives annotation statistics",
+                "Proteins of all plasmid cluster representatives annotated by each database.",
+            ),
             (
                 "plasmids/cluster_representatives/functional_annotation/amr/plasmids.tsv",
                 "Plasmid antimicrobial resistance",
@@ -247,15 +434,16 @@ def catalogue_downloads(directory: Path) -> list[dict]:
             DownloadType.TAXONOMIC_ANALYSIS,
             [
                 (
-                    f"viruses/cluster_representatives/taxonomy/{db}/{db}_krona.html",
-                    f"{label} Krona taxonomy",
-                    f"Interactive {label} viral taxonomy.",
+                    f"viruses/cluster_representatives/taxonomy/{db}/{db}_{plot}.html",
+                    f"{label} {title} taxonomy",
+                    f"Interactive {label} viral taxonomy {title} plot.",
                 )
                 for db, label in [
                     ("genomad", "geNomad"),
                     ("viphogs", "ViPhOG"),
                     ("vitap", "VITAP"),
                 ]
+                for plot, title in [("sankey", "Sankey"), ("krona", "Krona")]
             ],
         ),
     ]
@@ -274,6 +462,7 @@ def catalogue_downloads(directory: Path) -> list[dict]:
                 ".bacphlip": DownloadFileType.TSV,
                 ".gff": DownloadFileType.GFF,
                 ".fasta": DownloadFileType.FASTA,
+                ".fna": DownloadFileType.FASTA,
                 ".faa": DownloadFileType.FASTA,
             }[suffix]
             indexes = [

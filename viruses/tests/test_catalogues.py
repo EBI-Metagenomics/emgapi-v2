@@ -223,11 +223,27 @@ def test_downloads_include_krona(catalogue):
     data = TestClient(api).get("/viruses/catalogues/v1.0").json()
     assert data["fragment_count"] == 9
     assert data["plasmid_count"] == 3
-    krona = [item for item in data["downloads"] if "_krona" in item["alias"]]
+    krona = [
+        item
+        for item in data["downloads"]
+        if "_krona" in item["alias"] and "/taxonomy/" in item["alias"]
+    ]
     assert len(krona) == 3
     assert all(item["file_type"] == "html" for item in krona)
     for item in krona:
         assert "<krona" in (FIXTURE / item["alias"]).read_text()
+
+
+@pytest.mark.django_db
+def test_downloads_include_host_krona(catalogue):
+    data = TestClient(api).get("/viruses/catalogues/v1.0").json()
+    krona = [
+        item
+        for item in data["downloads"]
+        if "_krona" in item["alias"] and "/host_detection/" in item["alias"]
+    ]
+    groups = sorted(item["download_group"] for item in krona)
+    assert groups == ["plasmids.host_taxonomy"] + ["viruses.host_taxonomy"] * 4
 
 
 @pytest.mark.django_db
