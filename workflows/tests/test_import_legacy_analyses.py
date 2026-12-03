@@ -37,9 +37,9 @@ from workflows.prefect_utils.testing_utils import (
 def inline_legacy_study_submission(monkeypatch):
     """Let study tasks share the in-memory SQLite test database.
 
-    Production submits these tasks to separate processes. Those processes cannot
-    share the SQLite fixture. These tests instead run each task synchronously in
-    the main thread, with the same database connection and HTTP mocks.
+    Worker threads cannot share the SQLite fixture connection. These tests
+    run each task synchronously in the main thread with the same database
+    connection and HTTP mocks.
     ``return_state=True`` preserves the ``.result()`` interface used by the flow.
     """
     import workflows.flows.legacy.flows.import_legacy_analyses as target_module
