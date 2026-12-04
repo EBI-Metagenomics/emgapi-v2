@@ -1,6 +1,12 @@
+from pathlib import Path
+
 import pytest
 
-from analyses.base_models.with_downloads_models import DownloadType
+from analyses.base_models.with_downloads_models import (
+    DownloadFile,
+    DownloadFileType,
+    DownloadType,
+)
 from analyses.models import Study
 from ena.models import Study as ENAStudy
 from workflows.flows.analysis.assembly.tasks.add_assembly_study_summaries_to_downloads import (
@@ -166,3 +172,92 @@ class TestAddAssemblyStudySummariesToDownloads:
         assert [d.download_group for d in study.downloads_as_objects] == [
             "study_summary.v6.assembly.taxonomy"
         ]
+
+    @pytest.mark.parametrize(
+        "existing_pipeline_name, existing_pipeline_version, existing_sources, replaced",
+        [
+            # Amplicon summaries have other file names: they stay
+            ("amplicon", "v6", ["SILVA-SSU", "PR2"], False),
+            ("amplicon", "v6.1", ["SILVA-SSU", "PR2"], False),
+            ("amplicon", "v6.2", ["SILVA-SSU", "PR2"], False),
+            # Older ASA summaries have the same file names: the newer version replaces them
+            ("assembly", "v6", ["taxonomy", "ko"], True),
+            ("assembly", "v6.1", ["taxonomy", "ko"], True),
+        ],
+    )
+    def test_adds_to_study_with_other_study_summaries(
+        self,
+        prefect_harness,
+        tmp_path,
+        existing_pipeline_name,
+        existing_pipeline_version,
+        existing_sources,
+        replaced,
+    ):
+        """
+        Test that ASA v6.1 summaries are added to a study that already has study summaries.
+
+        The study summaries of other pipeline types stay. One ASA version is published at a time
+        (see get_assembly_study_summaries_version_to_publish), so ASA v6.1 summaries replace the
+        ASA summaries of the same file name.
+        """
+        ena_study = ENAStudy.objects.create(accession="PRJEB12345", title="Test Study")
+        study = Study.objects.create(
+            ena_study=ena_study, title="Test Study", results_dir=str(tmp_path)
+        )
+        study.inherit_accessions_from_related_ena_object("ena_study")
+
+        existing_aliases = [
+            f"{study.first_accession}_{source}_study_summary.tsv"
+            for source in existing_sources
+        ]
+        for source, alias in zip(existing_sources, existing_aliases):
+            study.add_download(
+                DownloadFile(
+                    path=Path("study-summaries") / alias,
+                    download_type=DownloadType.TAXONOMIC_ANALYSIS,
+                    download_group=f"study_summary.{existing_pipeline_version}.{existing_pipeline_name}.{source}",
+                    file_type=DownloadFileType.TSV,
+                    short_description=f"Existing {source} summary",
+                    long_description=f"Existing {source} summary",
+                    alias=alias,
+                )
+            )
+
+        summary_dir = tmp_path / "asa_v6.1"
+        summary_dir.mkdir()
+        for source in ["taxonomy", "ko", "pfam"]:
+            (
+                summary_dir / f"{study.first_accession}_{source}_study_summary.tsv"
+            ).write_text("data\n")
+
+        added_count = add_assembly_study_summaries_to_downloads(
+            study.accession, pipeline_version="v6.1"
+        )
+
+        assert added_count == 3
+        study.refresh_from_db()
+        downloads_by_alias = {d.alias: d for d in study.downloads_as_objects}
+        # Each alias is present only once
+        assert len(downloads_by_alias) == len(study.downloads)
+
+        asa_groups = {
+            f"study_summary.v6.1.assembly.{source}"
+            for source in ["taxonomy", "ko", "pfam"]
+        }
+        assert asa_groups <= {d.download_group for d in downloads_by_alias.values()}
+
+        for source, alias in zip(existing_sources, existing_aliases):
+            if replaced:
+                assert (
+                    downloads_by_alias[alias].download_group
+                    == f"study_summary.v6.1.assembly.{source}"
+                )
+            else:
+                assert (
+                    downloads_by_alias[alias].download_group
+                    == f"study_summary.{existing_pipeline_version}.{existing_pipeline_name}.{source}"
+                )
+
+        expected_count = 3 if replaced else 3 + len(existing_sources)
+        assert len(study.downloads) == expected_count

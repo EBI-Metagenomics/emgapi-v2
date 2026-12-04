@@ -1,6 +1,7 @@
 import uuid
 from typing import List
 
+from django.db.models import QuerySet
 from django.utils import timezone
 from prefect import get_run_logger
 
@@ -97,6 +98,20 @@ def process_import_results(
             for result in failed_results
         )
         raise RuntimeError(f"{pipeline_type.value.upper()} results failed: {details}")
+
+
+def exclude_failed_analyses(analyses: QuerySet) -> QuerySet:
+    """
+    Remove the analyses that a pipeline, its report or the import marked as failed.
+
+    The import of out-of-production results only continues with the other analyses.
+
+    TODO: (Martin) - not sure this is the best place, but this "internal" batch check doesn't
+          fit correctly in the analysis model IMO.
+    :param analyses: The analyses to filter
+    :return: The analyses not marked ANALYSIS_QC_FAILED
+    """
+    return analyses.exclude_by_statuses([Analysis.AnalysisStates.ANALYSIS_QC_FAILED])
 
 
 @task

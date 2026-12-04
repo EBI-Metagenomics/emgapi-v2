@@ -10,13 +10,13 @@ from workflows.prefect_utils.flows_utils import django_db_task as task
 def create_analyses_for_assemblies(
     study_id: int,
     assemblies_accessions: list[str],
-    pipeline: analyses.models.Analysis.PipelineVersions,
+    pipeline: analyses.models.Analysis.PipelineVersions = analyses.models.Analysis.PipelineVersions.v6,
 ) -> List[analyses.models.Analysis]:
     """
     Get or create analysis objects for each assembly in the study.
     :param study_id: An analysis study id.
     :param assemblies_accessions: List of assembly accessions to be analysed.
-    :param pipeline: Pipeline version e.g. v6 or v6.1
+    :param pipeline: Pipeline version e.g. v6
     :return: List of matching/created analysis objects.
     """
     logger = get_run_logger()

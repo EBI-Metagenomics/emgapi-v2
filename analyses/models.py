@@ -34,10 +34,7 @@ from analyses.base_models.base_models import (
 from analyses.base_models.mgnify_accessioned_models import MGnifyAccessionField
 from analyses.base_models.with_downloads_models import WithDownloadsModel
 from analyses.base_models.with_experiment_type_models import WithExperimentTypeModel
-from analyses.base_models.with_status_models import (
-    SelectByStatusManagerMixin,
-    SelectByStatusQueryset,
-)
+from analyses.base_models.with_status_models import SelectByStatusManagerMixin
 from analyses.base_models.with_watchers_models import WithWatchersModel
 from emgapiv2.config import normalise_mgnify_pipeline_version
 from emgapiv2.enum_utils import DjangoChoicesCompatibleStrEnum, FutureStrEnum
@@ -846,31 +843,17 @@ class ComputeResourceHeuristic(TimeStampedModel):
             return f"ComputeResourceHeuristic {self.id} ({self.process})"
 
 
-class AnalysisQuerySet(SelectByStatusQueryset):
-    def publishable(self) -> AnalysisQuerySet:
-        """
-        The analyses whose results can be published: no pipeline failed for them.
-
-        The pipelines, their reports and the imports mark a failure with ANALYSIS_QC_FAILED.
-        """
-        return self.exclude_by_statuses([Analysis.AnalysisStates.ANALYSIS_QC_FAILED])
-
-
 class AnalysisManagerDeferringAnnotations(SelectByStatusManagerMixin, models.Manager):
     """
     The annotations field is a potentially large JSONB field.
     Defer it by default, since most queries don't need to transfer this large dataset.
     """
 
-    _queryset_class = AnalysisQuerySet
-
     def get_queryset(self):
         return super().get_queryset().defer("annotations")
 
 
 class AnalysisManagerIncludingAnnotations(SelectByStatusManagerMixin, models.Manager):
-    _queryset_class = AnalysisQuerySet
-
     def get_queryset(self):
         return super().get_queryset()
 

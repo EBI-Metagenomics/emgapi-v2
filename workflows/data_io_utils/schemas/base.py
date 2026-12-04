@@ -343,8 +343,12 @@ class PipelineResultSchema(BaseModel):
         """
         Tell if the pipeline run made results for one identifier.
 
-        A pipeline run can finish without results for an identifier (for example VIRify when
-        it finds no viral sequence). Default: ``True``, so missing results are a validation error.
+        Override this in a schema whose pipeline can finish without results (for example VIRify
+        when it finds no viral sequence). The import calls it before :meth:`validate_results`:
+        if it returns ``False``, the import records ``NO_RESULTS`` and does not validate.
+
+        It does not check the files. :meth:`validate_results` does that.
+        Default: ``True``, so the results are always validated.
 
         :param base_path: The pipeline workspace, with one folder for each identifier.
         :param identifier: The pipeline run identifier, e.g. the assembly accession.
