@@ -1,6 +1,6 @@
 import gzip
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import pytest
 from django.conf import settings
@@ -121,6 +121,7 @@ def setup_map_output_helpers(map_outdir: Path, assembly_accession: str):
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("ingest_proteins", [False, True])
 @patch(
     "workflows.flows.analysis.assembly.flows.run_assembly_analysis_pipeline_batch.make_samplesheet_assembly"
 )
@@ -144,7 +145,11 @@ def setup_map_output_helpers(map_outdir: Path, assembly_accession: str):
 @patch(
     "workflows.flows.analysis.assembly.flows.run_assembly_analysis_pipeline_batch.copy_assembly_batch_results"
 )
+@patch(
+    "workflows.flows.analysis.assembly.flows.run_assembly_analysis_pipeline_batch.run_deployment"
+)
 def test_full_chain_success(
+    mock_start_ingestion,
     mock_run_deployment,
     mock_map_cluster_job,
     mock_virify_cluster_job,
@@ -159,6 +164,8 @@ def test_full_chain_success(
     raw_reads_mgnify_study,
     raw_reads_mgnify_sample,
     mgnify_assemblies,
+    ingest_proteins,
+    monkeypatch,
 ):
     """
     Test successful execution of full ASA → VIRify → MAP chain.
@@ -168,7 +175,12 @@ def test_full_chain_success(
     - State transitions are correct
     - Metrics are recorded for each pipeline
     - Downloads are generated (mocked)
+    - The protein ingestion starts only if it is enabled
     """
+    monkeypatch.setattr(
+        "workflows.flows.analysis.assembly.flows.run_assembly_analysis_pipeline_batch.protein_ingestion_enabled",
+        lambda: ingest_proteins,
+    )
     # Set up mocks
     mock_asa_flow_run.id = "test_asa_flow_run_id"
     mock_asa_cluster_job.return_value = None  # ASA succeeds
@@ -244,6 +256,17 @@ def test_full_chain_success(
 
     # Verify summary generation was called
     assert mock_generate_summary.called
+
+    assert mock_start_ingestion.call_args_list == (
+        [
+            call(
+                name="ingest-assembly-proteins/ingest_assembly_proteins_deployment",
+                timeout=0,
+            )
+        ]
+        if ingest_proteins
+        else []
+    )
 
     from workflows.prefect_utils.testing_utils import get_logs_for_flow_run
 
