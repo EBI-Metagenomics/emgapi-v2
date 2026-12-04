@@ -6,6 +6,8 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import psycopg
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 from django.db import connections
 
@@ -405,6 +407,64 @@ def test_an_assembly_holding_a_contig_and_an_occurrence_twice_matches_their_lowe
     assert sorted(id for id, *_ in added(root, "occurrence_analysis", D2)) == sorted(
         originals
     )
+
+
+def test_an_update_on_a_lake_of_migrated_files_matches_their_rows_and_follows_their_ids(
+    root, stage, tmp_path_factory, monkeypatch
+):
+    stage("ERZ101")
+    first = staged()
+    run(D1)
+    # The migration's lake: day D1's rows in files of the protein dataset's types, registered as the
+    # lake's first publication, and the MGYP database built from it.
+    with lake.connect(root, read_only=True) as con:
+        (publication,) = lake.publications(con)
+        rows = {
+            table: con.sql(f"FROM {lake.table_name(table)}").to_arrow_table()
+            for table in lake.TABLES
+        }
+    migrated = tmp_path_factory.mktemp("migrated")
+    lake.create(migrated)
+    with lake.connect(migrated) as con:
+        con.execute("BEGIN")
+        for table, values in rows.items():
+            types = parquet_files.SCHEMAS[table]
+            if table == "protein":
+                types = types.append(pa.field("prefix", pa.int8(), False))
+            path = migrated / "data/migration" / f"{table}.parquet"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            pq.write_table(values.cast(types), path)
+            schema, _, name = table.rpartition("/")
+            con.execute(
+                "CALL ducklake_add_data_files('lake', ?, ?, schema => ?)",
+                [name, str(path), schema or "main"],
+            )
+        lake.insert_publication(
+            con, uuid4(), D1, publication.assembly_proteins_ids, publication.checksums
+        )
+        con.execute("COMMIT")
+    with psycopg.connect(owner_dsn(), autocommit=True) as conn:
+        conn.execute("DROP SCHEMA proteindb CASCADE")
+        conn.execute(SCHEMA_SQL.read_text())
+    build_mgyp_database(owner_dsn(), migrated)
+    monkeypatch.setattr(flows.EMG_CONFIG.proteins, "dataset_dir", str(migrated))
+
+    stage("ERZ29562087")
+    new = staged()
+    stage("ERZ101", "V6.1")
+    run(D2)
+
+    # The reanalysis adds only its links, to the migrated occurrences, and the new assembly's rows
+    # take ids after the migrated ones.
+    ((v61,),) = query(
+        "SELECT id FROM proteindb.assembly_proteins WHERE pipeline_version = '6.1'"
+    )
+    links = [(id, v61, *call) for id, _, *call in first["occurrence_analysis"]]
+    assert in_dataset(migrated) == joined(
+        first, new, {**NOTHING_STAGED, "occurrence_analysis": links}
+    )
+    for table in TABLES[:3]:
+        assert min(id for id, *_ in new[table]) > max(id for id, *_ in first[table])
 
 
 def test_a_day_with_nothing_staged_is_published(root):
