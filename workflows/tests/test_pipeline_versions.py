@@ -59,4 +59,3 @@ def test_current_assembly_pipeline_version_is_v6_1(experiment_type):
         get_current_pipeline_version_for_experiment_type(experiment_type)
         == Analysis.PipelineVersions.v6_1
     )
-
