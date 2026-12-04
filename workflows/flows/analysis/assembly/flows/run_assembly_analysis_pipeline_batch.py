@@ -67,7 +67,7 @@ def run_assembly_batch(
     The flow is idempotent and can be restarted from any point:
     - ASA: Only processes analyses without asa_status=COMPLETED
     - VIRify: Only processes analyses with asa_status=COMPLETED and virify_status!=COMPLETED
-    - MAP: Only processes analyses with virify_status=COMPLETED and map_status!=COMPLETED
+    - MAP: Only processes analyses with virify_status in (COMPLETED, NO_RESULTS) and map_status!=COMPLETED
 
     :param assembly_analyses_batch_id: Unique identifier for the assembly analysis batch to process.
     :type assembly_analyses_batch_id: uuid.UUID
@@ -90,6 +90,10 @@ def run_assembly_batch(
                 f"Current flow will exit to avoid duplicate processing."
             )
             return
+
+        # Stop before the batch changes: the pipelines run with the configured revisions,
+        # so a batch of another version (e.g. a v6 batch after the v6.1 upgrade) cannot run.
+        assembly_analysis_batch.check_pipeline_version_is_configured()
 
         assembly_analysis_batch.asa_flow_run_id = flow_run.id
         assembly_analysis_batch.save()
@@ -244,24 +248,9 @@ def run_assembly_batch(
     #######################################
     # === Study summary for the batch === #
     #######################################
-    # The study summary is generated from the ASA results, VIRIfy and MAP results are layered on top of the GFF
-    # Only generate a summary if there are successfully imported ASA analyses, which mbc thing is a good idea
-    # as it will allow us to have some results on the website...
-    # TODO: review this decision
-    assembly_analysis_batch.refresh_from_db()
-    successfully_imported_asa_count = assembly_analysis_batch.batch_analyses.filter(
-        asa_status=AssemblyAnalysisPipelineStatus.COMPLETED
-    ).count()
-
-    if successfully_imported_asa_count > 0:
-        logger.info(
-            f"Generating study summary for {successfully_imported_asa_count} successfully imported ASA analyses"
-        )
-        generate_assembly_analysis_pipeline_batch_summary(assembly_analyses_batch_id)
-    else:
-        logger.warning(
-            "No successfully imported ASA analyses, skipping study summary generation"
-        )
+    # The study summary is generated from the ASA results, VIRIfy and MAP results are layered on top of the GFF.
+    # It lists the published analyses; there is no summary when nothing is published.
+    generate_assembly_analysis_pipeline_batch_summary(assembly_analyses_batch_id)
 
     # Sync the files to NFS and the FTP server
     copy_assembly_batch_results(assembly_analyses_batch_id)

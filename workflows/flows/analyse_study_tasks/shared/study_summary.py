@@ -21,6 +21,7 @@ from analyses.base_models.with_downloads_models import (
     DownloadType,
 )
 from analyses.models import Study
+from emgapiv2.config import normalise_mgnify_pipeline_version
 from workflows.data_io_utils.file_rules.common_rules import (
     DirectoryExistsRule,
     FileExistsRule,
@@ -347,11 +348,42 @@ def _get_download_file(
         )
 
 
+def get_assembly_study_summaries_version_to_publish(
+    study: Study, pipeline_versions: List[str]
+) -> Union[str, None]:
+    """
+    Get the newest pipeline version that has study-level summaries in ``asa_{pipeline_version}``.
+
+    The summaries of all versions have the same file names in study-summaries/,
+    so only one version is published: the newest one with summaries.
+    A version without summaries (e.g. all its ASA analyses failed) is skipped.
+
+    :param study: The Study
+    :param pipeline_versions: Candidate MGnify pipeline versions, e.g. ["v6", "v6.1"]
+    :return: The version to publish, or None if no version has summaries
+    """
+    pipeline_config = PIPELINE_CONFIGS[AnalysisType.ASSEMBLY]
+    study.set_results_dir_default()
+    for pipeline_version in sorted(
+        (normalise_mgnify_pipeline_version(version) for version in pipeline_versions),
+        key=lambda version: [int(part) for part in version[1:].split(".")],
+        reverse=True,
+    ):
+        study_dir = (
+            study.results_dir_path
+            / f"{pipeline_config.pipeline_name}_{pipeline_version}"
+        )
+        if any(study_dir.glob(f"{study.first_accession}*{STUDY_SUMMARY_TSV}")):
+            return pipeline_version
+    return None
+
+
 @flow()
 def merge_assembly_study_summaries(
     study: Union[Study, str],
     cleanup_partials: bool = False,
     bludgeon: bool = True,
+    pipeline_version: str | None = None,
 ) -> Union[List[Path], None]:
     """
     Merge multiple assembly batch summaries into study-level summaries.
@@ -361,13 +393,21 @@ def merge_assembly_study_summaries(
     prefixes (batch UUID prefixes), and this function merges them into study-level
     summaries with the study accession prefix.
 
+    If there are no partial summaries (e.g. a merge already removed them), nothing is merged
+    and the existing study-level summaries are kept.
+
     :param study: The Study object or study accession string
     :param cleanup_partials: If True, delete batch-specific summaries after merging
     :param bludgeon: If True, delete existing study-level summaries before merging
+    :param pipeline_version: MGnify pipeline version of the summaries, e.g. "v6" or "v6.1".
+        It sets the directory (``asa_{pipeline_version}``). Default: the configured version.
     :return: List of paths to the merged study summary files
     """
     logger = get_run_logger()
     pipeline_config = PIPELINE_CONFIGS[AnalysisType.ASSEMBLY]
+    pipeline_version = normalise_mgnify_pipeline_version(
+        pipeline_version or pipeline_config.pipeline_version
+    )
 
     # Accept either Study object or accession string
     if isinstance(study, str):
@@ -379,24 +419,33 @@ def merge_assembly_study_summaries(
     # Set the results_dir if it hasn't been set yet, so that it can be used in the summary generator'
     study.set_results_dir_default()
 
-    study_dir = Directory(
-        path=(
-            study.results_dir_path
-            / f"{pipeline_config.pipeline_name}_{pipeline_config.pipeline_version}"
-        ),
-        rules=[DirectoryExistsRule],
+    study_dir_path = (
+        study.results_dir_path / f"{pipeline_config.pipeline_name}_{pipeline_version}"
     )
+    summary_dir_path = study_dir_path / "summaries"
+    # A batch writes its partials here only if some of its ASA analyses completed
+    if not summary_dir_path.is_dir():
+        logger.warning(f"No partial study summaries for {study} in {summary_dir_path}")
+        return []
+
+    study_dir = Directory(path=study_dir_path, rules=[DirectoryExistsRule])
     logger.info(
         f"Study results_dir, where summaries will be merged, is {study_dir.path}"
     )
 
-    summary_dir = Directory(
-        path=study_dir.path / "summaries",
-        rules=[DirectoryExistsRule],
-    )
+    summary_dir = Directory(path=summary_dir_path, rules=[DirectoryExistsRule])
     logger.info(f"Merging assembly study summaries for {study}, in {summary_dir}")
 
     logger.debug(f"Glob of dir is {list(summary_dir.path.glob('*'))}")
+    summary_files = list(summary_dir.path.glob(f"*{STUDY_SUMMARY_TSV}"))
+    logger.info(
+        f"There appear to be {len(summary_files)} study summary files in {summary_dir.path}"
+    )
+    if not summary_files:
+        # Keep the study-level summaries of an earlier merge
+        logger.warning(f"No partial study summaries for {study} in {summary_dir_path}")
+        return []
+
     existing_merged_files = list(
         study_dir.path.glob(f"{INSDC_PROJECT_ACCESSION_GLOB}{STUDY_SUMMARY_TSV}")
     ) + list(study_dir.path.glob(f"{INSDC_STUDY_ACCESSION_GLOB}{STUDY_SUMMARY_TSV}"))
@@ -408,11 +457,6 @@ def merge_assembly_study_summaries(
         for existing_merged_file in existing_merged_files:
             logger.warning(f"Deleting {existing_merged_file}")
             existing_merged_file.unlink()
-
-    summary_files = list(summary_dir.path.glob(f"*{STUDY_SUMMARY_TSV}"))
-    logger.info(
-        f"There appear to be {len(summary_files)} study summary files in {summary_dir.path}"
-    )
 
     assembly_summary_generator = STUDY_SUMMARY_GENERATORS[AnalysisType.ASSEMBLY]
 

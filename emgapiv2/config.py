@@ -240,9 +240,10 @@ class RawReadsPipelineConfig(MGnifyPipelineConfig):
 
 class AssemblyAnalysisPipelineConfig(MGnifyPipelineConfig):
     pipeline_name: str = "asa"
-    pipeline_version: str = "v6"
+    pipeline_version: str = "v6.1"
     pipeline_repo: str = "ebi-metagenomics/assembly-analysis-pipeline"
-    pipeline_git_revision: str = "dev"
+    pipeline_git_revision: str = "v6.1.0"
+    git_revision_determines_pipeline_version: bool = True
     pipeline_time_limit_days: int = 5
 
     # Resources
@@ -262,6 +263,7 @@ class AssemblyAnalysisPipelineConfig(MGnifyPipelineConfig):
     qc_folder: str = "qc"
     cds_folder: str = "cds"
     taxonomy_folder: str = "taxonomy"
+    rnas_folder: str = "rnas"
     functional_annotation_folder: str = "functional-annotation"
     pathways_systems_folder: str = "pathways-and-systems"
     annotation_summary_folder: str = "annotation-summary"
@@ -275,13 +277,17 @@ class VirifyPipelineConfig(MGnifyPipelineConfig):
     pipeline_name: str = "virify"
     pipeline_version: str = "v6"
     pipeline_repo: str = "ebi-metagenomics/emg-viral-pipeline"
-    pipeline_git_revision: str = "v3.0.0"
+    # v4.1.0 or later reads the ASA v6.1 samplesheet (id,assembly,proteins_faa,proteins_gff)
+    pipeline_git_revision: str = "v4.1.0"
     pipeline_time_limit_days: int = 1
 
     # Resources
     nextflow_master_job_memory_gb: int = 8
 
     # Results folders
+    predictions_folder: str = "01-predictions"
+    checkv_folder: str = "07-checkv"
+    final_folder: str = "08-final"
     final_gff_folder: str = "08-final/gff"
 
 
@@ -289,7 +295,8 @@ class MapPipelineConfig(MGnifyPipelineConfig):
     pipeline_name: str = "map"
     pipeline_version: str = "v6"
     pipeline_repo: str = "ebi-metagenomics/mobilome-annotation-pipeline"
-    pipeline_git_revision: str = "v4.1.0"
+    # v5.0.0 or later reads the proteins_gff and proteins_faa samplesheet columns
+    pipeline_git_revision: str = "v5.0.4"
     pipeline_time_limit_days: int = 1
 
     # Resources

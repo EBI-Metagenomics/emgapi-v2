@@ -10,6 +10,7 @@ from analyses.base_models.with_downloads_models import (
     DownloadType,
 )
 from analyses.models import Study
+from emgapiv2.config import normalise_mgnify_pipeline_version
 from workflows.data_io_utils.schemas.assembly import AssemblyStudySummary
 from workflows.prefect_utils.flows_utils import django_db_task as task
 
@@ -17,6 +18,7 @@ from workflows.prefect_utils.flows_utils import django_db_task as task
 @task()
 def add_assembly_study_summaries_to_downloads(
     mgnify_study_accession: str,
+    pipeline_version: str | None = None,
 ) -> int:
     """
     Add assembly study summary files to a study's download list.
@@ -25,6 +27,9 @@ def add_assembly_study_summaries_to_downloads(
     before adding new ones, ensuring it can be safely re-run.
 
     :param mgnify_study_accession: The study accession (e.g., MGYS00000001)
+    :param pipeline_version: MGnify pipeline version of the summaries, e.g. "v6" or "v6.1".
+        It sets the summaries directory (``asa_{pipeline_version}``) and the download group.
+        Default: the configured assembly analysis pipeline version.
     :return: Number of summary files added
     """
     logger = get_run_logger()
@@ -37,9 +42,11 @@ def add_assembly_study_summaries_to_downloads(
         return 0
 
     pipeline_config = EMG_CONFIG.assembly_analysis_pipeline
+    pipeline_version = normalise_mgnify_pipeline_version(
+        pipeline_version or pipeline_config.pipeline_version
+    )
     summary_dir = (
-        study.results_dir_path
-        / f"{pipeline_config.pipeline_name}_{pipeline_config.pipeline_version}"
+        study.results_dir_path / f"{pipeline_config.pipeline_name}_{pipeline_version}"
     )
 
     # Find all study summary files matching the study accession
@@ -95,7 +102,7 @@ def add_assembly_study_summaries_to_downloads(
                 if is_taxonomy
                 else DownloadType.FUNCTIONAL_ANALYSIS
             ),
-            download_group=f"study_summary.v6.assembly.{matched_type.source}",  # hard-coded pipeline in this case
+            download_group=f"study_summary.{pipeline_version}.assembly.{matched_type.source}",
             file_type=DownloadFileType.TSV,
             short_description=matched_type.short_description,
             long_description=matched_type.long_description,

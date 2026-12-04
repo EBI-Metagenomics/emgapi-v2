@@ -11,6 +11,7 @@ from analyses.models import Study as AnalysisStudy
 from workflows.flows.analysis.assembly.flows.import_out_of_production_assembly_analysis_results import (
     _parse_and_validate_samplesheet,
     _validate_results_structure,
+    import_out_of_production_analysis_results,
     import_out_of_production_assembly_analysis_results,
 )
 from workflows.models import AssemblyAnalysisPipeline
@@ -115,6 +116,103 @@ class TestImportOutOfProductionAssemblyAnalysisResults:
 
         with pytest.raises(ValueError, match="No assembly accessions found"):
             _parse_and_validate_samplesheet(samplesheet_path)
+
+
+@pytest.mark.django_db
+class TestImportOutOfProductionPipelineResults:
+    """Test the import of one pipeline (import_out_of_production_analysis_results)."""
+
+    @patch(
+        "workflows.flows.analysis.assembly.flows.import_out_of_production_assembly_analysis_results.get_run_logger"
+    )
+    def test_missing_virify_assembly_folder_is_not_an_error(
+        self, mock_get_run_logger, tmp_path
+    ):
+        """VIRify made no folder for an assembly without viral sequences."""
+        accession = "ERZ18440741"
+        for pipeline in AssemblyAnalysisPipeline:
+            (tmp_path / pipeline.value).mkdir()
+        for pipeline in (AssemblyAnalysisPipeline.ASA, AssemblyAnalysisPipeline.MAP):
+            (tmp_path / pipeline.value / accession).mkdir()
+
+        _validate_results_structure(tmp_path, [accession])
+
+        (tmp_path / AssemblyAnalysisPipeline.MAP.value / accession).rmdir()
+        with pytest.raises(FileNotFoundError, match="Results folder"):
+            _validate_results_structure(tmp_path, [accession])
+
+    @patch(
+        "workflows.flows.analysis.assembly.flows.import_out_of_production_assembly_analysis_results.validate_and_import_analyses"
+    )
+    def test_qc_failed_analysis_is_not_validated(
+        self,
+        mock_validate_and_import,
+        raw_reads_mgnify_study,
+        raw_reads_mgnify_sample,
+        mgnify_assemblies,
+        tmp_path,
+        prefect_harness,
+    ):
+        analyses = [
+            Analysis.objects.create(
+                study=raw_reads_mgnify_study,
+                sample=raw_reads_mgnify_sample[i],
+                ena_study=raw_reads_mgnify_study.ena_study,
+                assembly=mgnify_assemblies[i],
+            )
+            for i in range(2)
+        ]
+        qc_failed = analyses[1]
+        qc_failed.mark_status(
+            Analysis.AnalysisStates.ANALYSIS_QC_FAILED, reason="Too few contigs"
+        )
+        (tmp_path / AssemblyAnalysisPipeline.VIRIFY.value).mkdir()
+        mock_validate_and_import.return_value = []
+
+        import_out_of_production_analysis_results(
+            [a.id for a in analyses], tmp_path, AssemblyAnalysisPipeline.VIRIFY
+        )
+
+        processed = mock_validate_and_import.call_args.args[0]
+        assert [a.id for a in processed] == [analyses[0].id]
+        qc_failed.refresh_from_db()
+        assert (
+            qc_failed.status[f"{Analysis.AnalysisStates.ANALYSIS_QC_FAILED}_reason"]
+            == "Too few contigs"
+        )
+
+    @pytest.mark.parametrize("with_folder", [True, False])
+    def test_virify_without_results_is_not_a_failure(
+        self,
+        with_folder,
+        raw_reads_mgnify_study,
+        raw_reads_mgnify_sample,
+        mgnify_assemblies,
+        tmp_path,
+        prefect_harness,
+    ):
+        """No final GFF (or no folder): VIRify found no viral sequence."""
+        analysis = Analysis.objects.create(
+            study=raw_reads_mgnify_study,
+            sample=raw_reads_mgnify_sample[0],
+            ena_study=raw_reads_mgnify_study.ena_study,
+            assembly=mgnify_assemblies[0],
+        )
+        virify_dir = tmp_path / AssemblyAnalysisPipeline.VIRIFY.value
+        virify_dir.mkdir()
+        if with_folder:
+            (
+                virify_dir
+                / analysis.assembly.first_accession
+                / EMG_CONFIG.virify_pipeline.final_gff_folder
+            ).mkdir(parents=True)
+
+        import_out_of_production_analysis_results(
+            [analysis.id], tmp_path, AssemblyAnalysisPipeline.VIRIFY
+        )
+
+        analysis.refresh_from_db()
+        assert not analysis.status[Analysis.AnalysisStates.ANALYSIS_QC_FAILED]
 
 
 # ============================================================================
@@ -373,6 +471,7 @@ class TestImportOutOfProductionAssemblyAnalysisResultsRealData:
         # only to make linter happy
         mock_copy_external.assert_called_once()
         mock_copy_summaries.assert_called_once()
+        assert mock_copy_summaries.call_args.kwargs["pipeline_version"] == "v6.1"
         assert result is not None
 
         # Verify study was created/updated
@@ -388,11 +487,11 @@ class TestImportOutOfProductionAssemblyAnalysisResultsRealData:
         assert study.features.has_v6_analyses is True
 
         # Study-level summaries are written straight to the pipeline results dir
-        # (not the batch-partials "summaries" subdir) and added to downloads
+        # (not the batch-partials "summaries" subdir) and added to downloads.
+        # The out-of-production results are of the configured pipeline version (v6.1).
         pipeline_config = EMG_CONFIG.assembly_analysis_pipeline
         study_summaries_dir = (
-            study.results_dir_path
-            / f"{pipeline_config.pipeline_name}_{pipeline_config.pipeline_version}"
+            study.results_dir_path / f"{pipeline_config.pipeline_name}_v6.1"
         )
         assert list(
             study_summaries_dir.glob(f"{study.first_accession}*_study_summary.tsv")
@@ -401,7 +500,7 @@ class TestImportOutOfProductionAssemblyAnalysisResultsRealData:
             (study_summaries_dir / "summaries").glob("*_study_summary.tsv")
         ), "Study summaries should not be left in the partials dir"
         assert any(
-            dl.get("download_group", "").startswith("study_summary.v6.assembly")
+            dl.get("download_group", "").startswith("study_summary.v6.1.assembly")
             for dl in study.downloads
         ), "Expected study summaries to have been added to downloads"
 

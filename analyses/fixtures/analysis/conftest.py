@@ -317,16 +317,11 @@ def assembly_analysis_with_downloads(mock_run_deployment, assembly_analysis):
     mock_run_deployment.return_value = Mock(id="mock-flow-run-id")
 
     importer = AssemblyResultImporter(assembly_analysis)
-    schema = AssemblyResultSchema()
-    importer.import_results(
-        schema=schema,
-        base_path=Path(assembly_analysis.results_dir).parent,
-        validate_first=True,
-    )
-
-    schema = MapResultSchema()
-    importer.import_results(
-        schema=schema,
-        base_path=Path(assembly_analysis.results_dir).parent / "map",
-        validate_first=True,
-    )
+    identifier = assembly_analysis.assembly.first_accession
+    # The importer does not validate: validate first, as the import flows do
+    for schema, base_path in (
+        (AssemblyResultSchema(), Path(assembly_analysis.results_dir).parent),
+        (MapResultSchema(), Path(assembly_analysis.results_dir).parent / "map"),
+    ):
+        schema.validate_results(base_path, identifier)
+        importer.import_results(schema=schema, base_path=base_path)
