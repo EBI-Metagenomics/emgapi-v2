@@ -109,6 +109,7 @@ class TestMakeSamplesheetForMap:
 
         batches = AssemblyAnalysisBatch.objects.get_or_create_batches_for_study(
             study=raw_reads_mgnify_study,
+            pipeline=Analysis.PipelineVersions.v6,
             workspace_dir=tmp_path,
             skip_completed=False,
         )
@@ -136,6 +137,8 @@ class TestMakeSamplesheetForMap:
         )
         gff_1.parent.mkdir(parents=True, exist_ok=True)
         gff_1.touch()
+        faa_1 = gff_1.with_name(f"{accession_1}_predicted_cds.faa.gz")
+        faa_1.touch()
 
         # Create optional VIRify GFF for analysis_1
         virify_gff_1 = (
@@ -165,6 +168,8 @@ class TestMakeSamplesheetForMap:
         )
         gff_2.parent.mkdir(parents=True, exist_ok=True)
         gff_2.touch()
+        faa_2 = gff_2.with_name(f"{accession_2}_predicted_cds.faa.gz")
+        faa_2.touch()
 
         # Ensure VIRify GFF for analysis_2 DOES NOT EXIST
         virify_gff_2 = (
@@ -207,12 +212,14 @@ class TestMakeSamplesheetForMap:
 
         row1 = next(r for r in rows if r["sample"] == accession_1)
         assert row1["assembly"] == str(fasta_1)
-        assert row1["user_proteins_gff"] == str(gff_1)
+        assert row1["proteins_gff"] == str(gff_1)
+        assert row1["proteins_faa"] == str(faa_1)
         assert row1["virify_gff"] == str(virify_gff_1)
 
         row2 = next(r for r in rows if r["sample"] == accession_2)
         assert row2["assembly"] == str(fasta_2)
-        assert row2["user_proteins_gff"] == str(gff_2)
+        assert row2["proteins_gff"] == str(gff_2)
+        assert row2["proteins_faa"] == str(faa_2)
         assert row2["virify_gff"] == ""  # Should be empty for FAILED virify
 
     def test_make_samplesheet_for_map_missing_mandatory(
@@ -232,6 +239,7 @@ class TestMakeSamplesheetForMap:
         )
         batches = AssemblyAnalysisBatch.objects.get_or_create_batches_for_study(
             study=raw_reads_mgnify_study,
+            pipeline=Analysis.PipelineVersions.v6,
             workspace_dir=tmp_path,
             skip_completed=False,
         )

@@ -20,8 +20,8 @@ class TestAddAssemblyStudySummariesToDownloads:
         )
         study.inherit_accessions_from_related_ena_object("ena_study")
 
-        # Create taxonomy and functional summary files in the asa_v6 subdirectory
-        summary_dir = tmp_path / "asa_v6"
+        # Create taxonomy and functional summary files in the asa_v6.1 subdirectory (the configured version)
+        summary_dir = tmp_path / "asa_v6.1"
         summary_dir.mkdir()
         sources = ["taxonomy", "ko", "pfam"]
         for source in sources:
@@ -40,7 +40,7 @@ class TestAddAssemblyStudySummariesToDownloads:
         taxonomy_download = next(
             d
             for d in study.downloads_as_objects
-            if d.download_group == "study_summary.v6.assembly.taxonomy"
+            if d.download_group == "study_summary.v6.1.assembly.taxonomy"
         )
         assert taxonomy_download.download_type == DownloadType.TAXONOMIC_ANALYSIS
 
@@ -48,7 +48,7 @@ class TestAddAssemblyStudySummariesToDownloads:
         ko_download = next(
             d
             for d in study.downloads_as_objects
-            if d.download_group == "study_summary.v6.assembly.ko"
+            if d.download_group == "study_summary.v6.1.assembly.ko"
         )
         assert ko_download.download_type == DownloadType.FUNCTIONAL_ANALYSIS
 
@@ -60,7 +60,7 @@ class TestAddAssemblyStudySummariesToDownloads:
         )
         study.inherit_accessions_from_related_ena_object("ena_study")
 
-        summary_dir = tmp_path / "asa_v6"
+        summary_dir = tmp_path / "asa_v6.1"
         summary_dir.mkdir()
         (
             summary_dir / f"{study.first_accession}_taxonomy_study_summary.tsv"
@@ -85,8 +85,8 @@ class TestAddAssemblyStudySummariesToDownloads:
         )
         study.inherit_accessions_from_related_ena_object("ena_study")
 
-        # Create valid and invalid files in the asa_v6 subdirectory
-        summary_dir = tmp_path / "asa_v6"
+        # Create valid and invalid files in the asa_v6.1 subdirectory (the configured version)
+        summary_dir = tmp_path / "asa_v6.1"
         summary_dir.mkdir()
         (
             summary_dir / f"{study.first_accession}_taxonomy_study_summary.tsv"
@@ -98,7 +98,7 @@ class TestAddAssemblyStudySummariesToDownloads:
         added_count = add_assembly_study_summaries_to_downloads(study.accession)
         assert added_count == 1
 
-        # Test a directory with no asa_v6 subdir (summary_dir missing)
+        # Test a directory with no asa_v6.1 subdir (summary_dir missing)
         study2 = Study.objects.create(
             ena_study=ENAStudy.objects.create(accession="PRJEB99999", title="Empty"),
             title="Empty",
@@ -118,8 +118,8 @@ class TestAddAssemblyStudySummariesToDownloads:
         # Verify starting with no downloads
         assert len(study.downloads) == 0
 
-        # Create summary files in the asa_v6 subdirectory
-        summary_dir = tmp_path / "asa_v6"
+        # Create summary files in the asa_v6.1 subdirectory (the configured version)
+        summary_dir = tmp_path / "asa_v6.1"
         summary_dir.mkdir()
         (
             summary_dir / f"{study.first_accession}_taxonomy_study_summary.tsv"
@@ -139,3 +139,30 @@ class TestAddAssemblyStudySummariesToDownloads:
         # Verify the downloads are actually in the database by fetching fresh instance
         fresh_study = Study.objects.get(accession=study.accession)
         assert len(fresh_study.downloads) == 2
+
+    def test_uses_given_pipeline_version(self, prefect_harness, tmp_path):
+        """Test that an explicit pipeline version sets the directory and the download group.
+
+        The out-of-production import uses this for v6 results.
+        """
+        ena_study = ENAStudy.objects.create(accession="PRJEB12345", title="Test Study")
+        study = Study.objects.create(
+            ena_study=ena_study, title="Test Study", results_dir=str(tmp_path)
+        )
+        study.inherit_accessions_from_related_ena_object("ena_study")
+
+        summary_dir = tmp_path / "asa_v6"
+        summary_dir.mkdir()
+        (
+            summary_dir / f"{study.first_accession}_taxonomy_study_summary.tsv"
+        ).write_text("data\n")
+
+        added_count = add_assembly_study_summaries_to_downloads(
+            study.accession, pipeline_version="v6"
+        )
+
+        assert added_count == 1
+        study.refresh_from_db()
+        assert [d.download_group for d in study.downloads_as_objects] == [
+            "study_summary.v6.assembly.taxonomy"
+        ]

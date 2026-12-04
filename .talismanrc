@@ -215,8 +215,14 @@ fileignoreconfig:
 - filename: workflows/flows/analyse_study_tasks/sanity_check_amplicon_results.py
   checksum: 6f0d0012faefa871ada95216a04997ce6ae54ff3e508b57399cccc859e1eccfa
 
+- filename: workflows/flows/analyse_study_tasks/shared/copy_v6_pipeline_results.py
+  checksum: 77752a924ec835d54b387ce61273205a0773817b040d3265894450d5b7fce4b2
+
 - filename: workflows/flows/analyse_study_tasks/shared/dwca_generator.py
   allowed_patterns: [keywordSet, KeywordSet, keyword]
+
+- filename: workflows/flows/analyse_study_tasks/shared/study_summary.py
+  checksum: 271427151d5bd4bdc603b23de063d64a25b40eaf7dbcf018de9bb26facf8e509
 
 - filename: workflows/flows/assemble_study.py
   allowed_patterns: [key]
@@ -243,6 +249,9 @@ fileignoreconfig:
   checksum: 8f5e11c7e0038bc4a648dc61ec657a679356857f77e557f744e2dd769ad88def
   ignore_detectors: [filename]
 
+- filename: workflows/tests/test_assembly_analysis_full_chain.py
+  checksum: 9f22096da18e71828bd1051502ea95fb75522bc4292b7b60b038e44a7f2d836a
+
 - filename: workflows/tests/test_cli_command_utils.py
   checksum: 3f541206fc17c825cd777704cfce875305fd313475553b95ff764b0f4a0c8f92
 
@@ -254,6 +263,9 @@ fileignoreconfig:
 
 - filename: workflows/tests/test_analysis_rawreads_study_flow.py
   checksum: 876b9ae04a1aa25de7a8b8dbed17c7c6fee20de702f44b2b6e0b03b400a889dc
+
+- filename: workflows/tests/test_run_virify_batch.py
+  checksum: 637a01b7d2f89daa56c7c1c520e195519c1def5b401db60ecb7ec12fa1e27e1b
 
 - filename: workflows/tests/flows/analyse_study_tasks/amplicon/test_import_primer_identification_for_imported_analyses.py
   checksum: 8ad9be595fec33682cd1c23db036ac27453692e0a2b71bf80b104117f0bfbd6f
@@ -272,6 +284,9 @@ fileignoreconfig:
 
 - filename: workflows/data_io_utils/schemas/assembly.py
   checksum: 12b45869a636431bb6e1bfe193f02f301a6b484a0c4503bc793f5450c36c932a
+
+- filename: workflows/data_io_utils/schemas/map.py
+  checksum: c60441c3a434beed00564d8941371586ca335df67a2106881f83fddc27ef614b
 
 - filename: workflows/flows/legacy/flows/import_legacy_analyses.py
   allowed_patterns: [key="failed]

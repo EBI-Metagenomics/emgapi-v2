@@ -12,11 +12,7 @@ from activate_django_first import EMG_CONFIG
 
 import analyses.models
 from analyses.pipeline_versions import V6_FAMILY_PATTERN
-from workflows.data_io_utils.schemas import (
-    AssemblyResultSchema,
-    MapResultSchema,
-    VirifyResultSchema,
-)
+from emgapiv2.config import normalise_mgnify_pipeline_version
 from workflows.ena_utils.ena_api_requests import (
     get_study_accession_for_assembly,
     get_study_assemblies_from_ena,
@@ -25,12 +21,12 @@ from workflows.ena_utils.webin_owner_utils import validate_and_set_webin_owner
 from workflows.flows.analyse_study_tasks.shared.copy_v6_pipeline_results import (
     copy_v6_study_summaries,
 )
+from workflows.flows.analyse_study_tasks.shared.study_summary import (
+    get_assembly_study_summaries_version_to_publish,
+)
 from workflows.flows.analysis import AnalysisType
 from workflows.flows.analysis.assembly.tasks.add_assembly_study_summaries_to_downloads import (
     add_assembly_study_summaries_to_downloads,
-)
-from workflows.flows.analysis.assembly.tasks.assembly_analysis_batch_results_importer import (
-    assembly_analysis_results_importer,
 )
 from workflows.flows.analysis.assembly.tasks.assembly_analysis_pipeline_batch_study_summary_generator import (
     generate_assembly_analysis_pipeline_summary,
@@ -46,6 +42,12 @@ from workflows.flows.analysis.assembly.tasks.process_import_results import (
 )
 from workflows.flows.analysis.assembly.tasks.set_post_assembly_analysis_states import (
     set_asa_analysis_states,
+)
+from workflows.flows.analysis.assembly.tasks.validate_and_import import (
+    validate_and_import_analyses,
+)
+from workflows.flows.analysis.pipeline_versions import (
+    get_current_pipeline_version_for_experiment_type,
 )
 from workflows.flows.assemble_study import get_biomes_as_choices
 from workflows.flows.shared.study_tasks import get_or_create_mgnify_study
@@ -81,6 +83,11 @@ def import_out_of_production_assembly_analysis_results(
     :param samplesheet_path: Path to the samplesheet CSV used for the out-of-production run.
     """
     logger = get_run_logger()
+    # The results must be from the configured pipeline version (e.g. v6.1: ASA 6.1.0, VIRify 4.1.x, MAP 5.0.x),
+    # because they are validated with the schemas of that version. Earlier versions are not supported.
+    pipeline_version = get_current_pipeline_version_for_experiment_type(
+        analyses.models.Analysis.ExperimentTypes.ASSEMBLY
+    )
     results_path = Path(results_dir)
     samplesheet_path = Path(samplesheet_path)
 
@@ -187,8 +194,8 @@ def import_out_of_production_assembly_analysis_results(
                 **initial_data,
                 description=_(f"""\
                         **Import Out-of-Production Assembly Analysis Results**
-                        Importing Assembly Analysis results for study {study_accession} generated outside of MGnify automation v6\
-                        produced by [Assembly Analysis Pipeline V6](https://github.com/EBI-Metagenomics/assembly-analysis-pipeline).
+                        Importing Assembly Analysis results for study {study_accession} generated outside of MGnify automation {pipeline_version.label}\
+                        produced by [Assembly Analysis Pipeline {pipeline_version.label}](https://github.com/EBI-Metagenomics/assembly-analysis-pipeline).
 
                         {"**Biome tagger** Please select a Biome for the entire study " + f"[{ena_study.accession}: {ena_study.title}](https://www.ebi.ac.uk/ena/browser/view/{ena_study.accession})." if needs_biome else f"Biome is already set to {mgnify_study.biome} — change here if needed."}
 
@@ -228,7 +235,7 @@ def import_out_of_production_assembly_analysis_results(
     exported_analyses = create_analyses_for_assemblies(
         mgnify_study.id,
         assembly_accessions,
-        pipeline=analyses.models.Analysis.PipelineVersions.v6,
+        pipeline=pipeline_version,
     )
 
     # =========================================================================
@@ -271,21 +278,45 @@ def import_out_of_production_assembly_analysis_results(
     logger.info("Step 7: Finalizing study and creating summaries...")
 
     # No batch partials to merge here, so write the study-level summaries
-    # straight to where downloads and copying expect them
+    # straight to where downloads and copying expect them.
     mgnify_study.set_results_dir_default()
     pipeline_config = EMG_CONFIG.assembly_analysis_pipeline
+    summaries_pipeline_version = normalise_mgnify_pipeline_version(
+        pipeline_version.value
+    )
+    # Only the published analyses: STEP 6 recorded the failures
+    published_assembly_accessions = [
+        analysis.assembly.first_accession
+        for analysis in Analysis.objects.filter(id__in=exported_analysis_ids)
+        .publishable()
+        .select_related("assembly")
+    ]
     generate_assembly_analysis_pipeline_summary(
         study_accession=mgnify_study.accession,
         asa_workspace=results_path / AssemblyAnalysisPipeline.ASA.value,
+        assembly_accessions=published_assembly_accessions,
         output_dir=mgnify_study.results_dir_path
-        / f"{pipeline_config.pipeline_name}_{pipeline_config.pipeline_version}",
+        / f"{pipeline_config.pipeline_name}_{summaries_pipeline_version}",
     )
 
-    add_assembly_study_summaries_to_downloads(mgnify_study.accession)
-    logger.info("Added study summaries to downloads")
+    # Same publication rule as the study finalization: the newest version with summaries
+    published_pipeline_version = get_assembly_study_summaries_version_to_publish(
+        mgnify_study, [summaries_pipeline_version]
+    )
+    if published_pipeline_version is None:
+        logger.warning("No study summaries were made. Skipping publication.")
+    else:
+        add_assembly_study_summaries_to_downloads(
+            mgnify_study.accession, pipeline_version=published_pipeline_version
+        )
+        logger.info("Added study summaries to downloads")
 
-    copy_v6_study_summaries(mgnify_study.accession, analysis_type=AnalysisType.ASSEMBLY)
-    logger.info("Copied v6 study summaries")
+        copy_v6_study_summaries(
+            mgnify_study.accession,
+            analysis_type=AnalysisType.ASSEMBLY,
+            pipeline_version=published_pipeline_version,
+        )
+        logger.info(f"Copied {published_pipeline_version} study summaries")
 
     # =========================================================================
     # STEP 8: Copy results files to production locations
@@ -304,11 +335,14 @@ def import_out_of_production_assembly_analysis_results(
     ).exists()
     mgnify_study.save()
 
-    if not mgnify_study.features.has_v6_analyses:
-        # This flow exists specifically to import out-of-production v6 assembly
+    has_ready_imported_analyses = mgnify_study.analyses.filter(
+        pipeline_version=pipeline_version, is_ready=True
+    ).exists()
+    if not has_ready_imported_analyses:
+        # This flow exists specifically to import out-of-production assembly
         # analyses, so ending up with none ready means something went very wrong
         raise RuntimeError(
-            f"Study {mgnify_study.accession} has no ready v6 analyses after import."
+            f"Study {mgnify_study.accession} has no ready {pipeline_version.label} analyses after import."
         )
 
     logger.info(f"Ingestion complete for study {mgnify_study.accession}")
@@ -382,7 +416,9 @@ def _validate_results_structure(
     - ASA output subdirectory
     - VIRify output subdirectory
     - MAP output subdirectory
-    - Subdirectories for each assembly accession within each pipeline's output directory
+    - Subdirectories for each assembly accession within the ASA and MAP output directories.
+      A missing VIRify assembly folder is not an error: VIRify made no results for that
+      assembly (see ``VirifyResultSchema.has_results``).
 
     :param results_path: Path to results directory
     :param assemblies_accessions: List of expected assembly accessions
@@ -405,6 +441,8 @@ def _validate_results_structure(
             )
         else:
             logger.info(f"Found {pipeline.value} results directory: {pipeline_path}")
+        if pipeline == AssemblyAnalysisPipeline.VIRIFY:
+            continue
         for assembly_acc in assemblies_accessions:
             assembly_results_folder = pipeline_path / assembly_acc
             if not assembly_results_folder.exists():
@@ -424,73 +462,30 @@ def import_out_of_production_analysis_results(
     pipeline_type: AssemblyAnalysisPipeline,
 ) -> None:
     """
-    Import out-of-production assembly analysis results.
-    This flow validates the results of ASA/VIRify/MAP pipelines using the appropriate schema,
-    marks analysis that failed validation as FAILED, and imports the results of analyses that
-    passed validation into the database.
+    Import out-of-production assembly analysis results of one pipeline.
+
+    It processes only the analyses that can still be published: not marked ANALYSIS_QC_FAILED
+    by the ASA reports or by an earlier pipeline. For each analysis, it validates the results
+    with the pipeline schema and imports them if they are valid (``validate_and_import``).
+    It marks the analyses with results that are not valid (or an import error) as
+    ANALYSIS_QC_FAILED. An analysis without results (e.g. VIRify found no viral sequence)
+    is not a failure.
 
     :param analysis_ids: IDs of the Analysis objects to process
     :param results_path: Path to the directory containing out-of-production results
                         (should contain folders: asa/, virify/, map/)
     :param pipeline_type: The pipeline type (ASA, VIRify, or MAP)
     """
-    logger = get_run_logger()
-
-    # Re-fetch fresh from the DB rather than trusting objects handed across the flow boundary
+    # Not failed by the ASA reports or by an earlier pipeline
     analyses = list(
-        Analysis.objects.filter(id__in=analysis_ids).select_related("assembly")
+        Analysis.objects.filter(id__in=analysis_ids)
+        .publishable()
+        .select_related("assembly")
     )
-
-    schema = None
-    base_path = None
-
-    # This is a bit ugly, but it is done like this to avoid having Prefect to serialize a complex schema as input
-    if pipeline_type == AssemblyAnalysisPipeline.ASA:
-        schema = AssemblyResultSchema()
-        base_path = results_path / AssemblyAnalysisPipeline.ASA.value
-    elif pipeline_type == AssemblyAnalysisPipeline.VIRIFY:
-        schema = VirifyResultSchema()
-        base_path = results_path / AssemblyAnalysisPipeline.VIRIFY.value
-    elif pipeline_type == AssemblyAnalysisPipeline.MAP:
-        schema = MapResultSchema()
-        base_path = results_path / AssemblyAnalysisPipeline.MAP.value
-
-    if schema is None or base_path is None:
-        raise ValueError(f"Unsupported pipeline type: {pipeline_type}")
+    base_path = results_path / pipeline_type.value
     if not base_path.exists():
         raise FileNotFoundError(
             f"Results directory for the {pipeline_type} does not exist: {base_path}"
         )
-
-    # First, validate schemas (without importing)
-    logger.info(f"Validating {pipeline_type} results schemas...")
-    validation_results = assembly_analysis_results_importer(
-        analyses, schema, base_path, pipeline_type, validation_only=True
-    )
-
-    # Process validation results - mark failures as FAILED
-    mark_analyses_with_failed_status(
-        validation_results,
-        pipeline_type,
-        validation_only=True,
-    )
-
-    # Only import analyses that passed validation
-    successful_validations = [r for r in validation_results if r.success]
-    if successful_validations:
-        validated_analysis_ids = {r.analysis_id for r in successful_validations}
-        validated_analyses = [a for a in analyses if a.id in validated_analysis_ids]
-        logger.info(
-            f"Importing {len(validated_analyses)} validated {pipeline_type} analyses..."
-        )
-        import_results = assembly_analysis_results_importer(
-            validated_analyses, schema, base_path, pipeline_type, validation_only=False
-        )
-        # Process import results (should all succeed since validation passed)
-        mark_analyses_with_failed_status(
-            import_results,
-            pipeline_type,
-            validation_only=False,
-        )
-    else:
-        logger.error(f"No {pipeline_type} analyses passed the results validation.")
+    results = validate_and_import_analyses(analyses, pipeline_type, base_path)
+    mark_analyses_with_failed_status(results, pipeline_type)

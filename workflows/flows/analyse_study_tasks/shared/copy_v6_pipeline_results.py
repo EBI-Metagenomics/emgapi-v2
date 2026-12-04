@@ -8,17 +8,17 @@ from pydantic import BaseModel, Field
 from activate_django_first import EMG_CONFIG
 
 from analyses.models import Analysis, Study
+from emgapiv2.config import normalise_mgnify_pipeline_version
+from workflows.data_io_utils.file_rules.common_rules import DirectoryExistsRule
 from workflows.data_io_utils.filenames import (
     accession_prefix_separated_dir_path,
     trailing_slash_ensured_dir,
 )
-from workflows.data_io_utils.schemas.assembly import AssemblyResultSchema
 from workflows.data_io_utils.schemas.base import (
     PipelineDirectorySchema,
     PipelineResultSchema,
 )
-from workflows.data_io_utils.schemas.map import MapResultSchema
-from workflows.data_io_utils.schemas.virify import VirifyResultSchema
+from workflows.data_io_utils.schemas.pipelines import result_schema_for
 from workflows.flows.analyse_study_tasks.shared.study_summary import (
     DWCREADY_CSV,
     PIPELINE_CONFIGS,
@@ -33,6 +33,28 @@ from workflows.models import (
 from workflows.prefect_utils.build_cli_command import cli_command
 from workflows.prefect_utils.flows_utils import django_db_task as task
 
+# The extensions of the result files to publish, for all the pipelines.
+# An extension that a pipeline does not make matches no file of it.
+PUBLISHED_EXTENSIONS = [
+    "yml",
+    "yaml",
+    "txt",
+    "html",
+    "json",
+    "tsv",
+    "csv",
+    "fa",
+    "fasta",
+    "gz",
+    # Amplicon and raw-reads pipelines
+    "mseq",
+    "deoverlapped",
+    # Index files of the indexed downloads (assembly pipelines)
+    "fai",
+    "csi",
+    "gzi",
+]
+
 
 class CopyError(BaseModel):
     """Error from copying one pipeline result directory."""
@@ -46,7 +68,8 @@ class BatchCopyResult(BaseModel):
     """Result for copying one analysis from an assembly batch."""
 
     analysis_id: int
-    destination_folder: Path
+    # None when nothing was copied (the analysis is not published)
+    destination_folder: Path | None = None
     success: bool
     errors: list[CopyError] = Field(default_factory=list)
 
@@ -100,21 +123,6 @@ def copy_v6_pipeline_results(analysis_accession: str, timeout: int = 14400):
         f"Will copy results for {analysis_accession} from {analysis.results_dir} to {destination}"
     )
 
-    allowed_extensions = [
-        "yml",
-        "yaml",
-        "txt",
-        "tsv",
-        "mseq",
-        "html",
-        "fa",
-        "json",
-        "gz",
-        "fasta",
-        "csv",
-        "deoverlapped",
-    ]
-
     command = cli_command(
         [
             "rsync",
@@ -122,7 +130,7 @@ def copy_v6_pipeline_results(analysis_accession: str, timeout: int = 14400):
             "--prune-empty-dirs",
             "--include=*/",
         ]
-        + [f"--include=*.{ext}" for ext in allowed_extensions]
+        + [f"--include=*.{ext}" for ext in PUBLISHED_EXTENSIONS]
         + ["--exclude=*"]
     )
 
@@ -154,6 +162,7 @@ def copy_v6_study_summaries(
     study_accession: str,
     analysis_type: AnalysisType = AnalysisType.AMPLICON,
     timeout: int = 14400,
+    pipeline_version: str | None = None,
 ):
     """
     Copy study summaries from a pipeline's results subdirectory to external results dir.
@@ -165,6 +174,8 @@ def copy_v6_study_summaries(
     :param study_accession: The accession of the study to copy summaries for.
     :param analysis_type: Pipeline type whose summaries should be copied.
     :param timeout: Timeout in seconds for the move operation (default: 4 hours).
+    :param pipeline_version: MGnify pipeline version of the summaries, e.g. "v6".
+        Default: the configured version of the pipeline.
     """
     logger = get_run_logger()
 
@@ -175,9 +186,10 @@ def copy_v6_study_summaries(
         return
 
     pipeline_config = PIPELINE_CONFIGS[analysis_type]
-    pipeline_subdir = (
-        f"{pipeline_config.pipeline_name}_{pipeline_config.pipeline_version}"
+    pipeline_version = normalise_mgnify_pipeline_version(
+        pipeline_version or pipeline_config.pipeline_version
     )
+    pipeline_subdir = f"{pipeline_config.pipeline_name}_{pipeline_version}"
     source_dir = study.results_dir_path / pipeline_subdir
 
     command = cli_command(
@@ -241,18 +253,29 @@ def copy_assembly_batch_results_to_destination_folder(
     - {destination_root}/{study_path}/{assembly_accession}/virify/ - VIRify results
     - {destination_root}/{study_path}/{assembly_accession}/mobilome-annotation/ - MAP results
 
+    Only the publishable analyses are copied (see ``AssemblyAnalysisBatch.publishable_batch_analyses``).
+    The other analyses get a failed copy result, and nothing of them is copied.
+
     :param batch_id: The UUID of the AssemblyAnalysisBatch to copy results for
     :param destination_root: The root directory to copy results into
     :param timeout: Timeout in seconds for each move operation (default: 4 hours)
-    :return: One copy result per ASA-completed analysis in the batch
+    :return: One copy result per analysis in the batch
     """
     logger = get_run_logger()
 
     batch = AssemblyAnalysisBatch.objects.get(id=batch_id)
     destination_root = Path(destination_root)
+    publishable_ids = set(
+        batch.publishable_batch_analyses().values_list("id", flat=True)
+    )
 
     copy_results: list[BatchCopyResult] = []
-    for batch_analysis_job in batch.batch_analyses.all():
+    for batch_analysis_job in batch.batch_analyses.select_related(
+        "analysis__study", "analysis__assembly"
+    ):
+        if batch_analysis_job.id not in publishable_ids:
+            copy_results.append(_not_published_result(batch_analysis_job, batch))
+            continue
         copy_results.append(
             copy_single_analysis_results(
                 analysis=batch_analysis_job.analysis,
@@ -268,6 +291,39 @@ def copy_assembly_batch_results_to_destination_folder(
     return copy_results
 
 
+def _not_published_result(
+    batch_analysis_job, batch: AssemblyAnalysisBatch
+) -> BatchCopyResult:
+    """
+    The copy result of an analysis that is not published: ASA did not complete, or a pipeline failed.
+
+    :param batch_analysis_job: The batch relation with the per-pipeline statuses
+    :param batch: The batch of the analysis
+    :return: A failed copy result, with no destination folder
+    """
+    logger = get_run_logger()
+    analysis = batch_analysis_job.analysis
+    message = (
+        f"Analysis {analysis.accession} is not published: "
+        f"ASA {batch_analysis_job.asa_status}, "
+        f"VIRify {batch_analysis_job.virify_status}, "
+        f"MAP {batch_analysis_job.map_status}"
+    )
+    logger.error(message)
+    return BatchCopyResult(
+        analysis_id=analysis.id,
+        success=False,
+        errors=[
+            CopyError(
+                pipeline_name=AssemblyAnalysisPipeline.ASA.value,
+                source=batch.get_pipeline_workspace(AssemblyAnalysisPipeline.ASA)
+                / analysis.assembly.first_accession,
+                message=message,
+            )
+        ],
+    )
+
+
 @task
 def copy_single_analysis_results(
     analysis: Analysis,
@@ -279,7 +335,9 @@ def copy_single_analysis_results(
     """
     Copy results for a single assembly analysis from the batch workspace to external results.
 
-    This only considers the batch analysis that are COMPLETED (as pre the status in the batch analysis).
+    Call it only for a publishable analysis (``AssemblyAnalysisBatch.publishable_batch_analyses``).
+    It copies ASA, and VIRify and MAP when their status is COMPLETED (NO_RESULTS is
+    skipped). It does not validate: the import validated the results.
 
     :param analysis: The analysis to copy results for
     :param batch_analysis_job: The batch relation containing per-pipeline statuses
@@ -309,87 +367,24 @@ def copy_single_analysis_results(
 
     copy_errors: list[CopyError] = []
 
-    if batch_analysis_job.asa_status == AssemblyAnalysisPipelineStatus.COMPLETED:
-        asa_copy_success, asa_copy_errors = copy_schema_directories(
-            schema=AssemblyResultSchema(),
-            source_base=batch.get_pipeline_workspace(AssemblyAnalysisPipeline.ASA)
-            / assembly_accession,
+    # The import validated the results and set the statuses: COMPLETED means valid results.
+    # VIRify and MAP can have no results (NO_RESULTS): nothing to copy.
+    pipelines_to_copy = [AssemblyAnalysisPipeline.ASA] + [
+        pipeline
+        for pipeline in (AssemblyAnalysisPipeline.VIRIFY, AssemblyAnalysisPipeline.MAP)
+        if getattr(batch_analysis_job, f"{pipeline.value}_status")
+        == AssemblyAnalysisPipelineStatus.COMPLETED
+    ]
+    for pipeline in pipelines_to_copy:
+        errors = copy_schema_directories(
+            schema=result_schema_for(pipeline),
+            source_base=batch.get_pipeline_workspace(pipeline) / assembly_accession,
             destination_base=destination_base,
             timeout=timeout,
         )
-        if not asa_copy_success:
-            logger.error(
-                f"ASA {analysis.accession} copy for {assembly_accession} failed"
-            )
-        copy_errors.extend(asa_copy_errors)
-    else:
-        logger.error(
-            f"Analysis {analysis.accession} files cannot be synced because ASA is not completed"
-        )
-        return BatchCopyResult(
-            analysis_id=analysis.id,
-            destination_folder=destination_base,
-            success=False,
-            errors=[
-                CopyError(
-                    source=batch.get_pipeline_workspace(AssemblyAnalysisPipeline.ASA)
-                    / assembly_accession,
-                    message=f"Analysis {analysis.accession} files cannot be synced because ASA is not completed",
-                    pipeline_name=AssemblyAnalysisPipeline.ASA.value,
-                )
-            ],
-        )
-
-    # VIRIfy and MAP results are "optional", these pipelines may not render any results
-
-    # Optional pipelines are controlled by the workflow state first. A directory merely
-    # existing on disk is not enough because stale or partial outputs may be
-    # present for non-completed runs.
-    if batch_analysis_job.virify_status == AssemblyAnalysisPipelineStatus.COMPLETED:
-        virify_source_base = (
-            batch.get_pipeline_workspace(AssemblyAnalysisPipeline.VIRIFY)
-            / assembly_accession
-        )
-        if virify_source_base.exists():
-            virify_copy_success, virify_copy_errors = copy_schema_directories(
-                schema=VirifyResultSchema(),
-                source_base=virify_source_base,
-                destination_base=destination_base,
-                timeout=timeout,
-            )
-            if not virify_copy_success:
-                logger.error(
-                    f"VIRIfy for {analysis.accession} copy for {assembly_accession} failed"
-                )
-            copy_errors.extend(virify_copy_errors)
-        else:
-            logger.info(
-                f"No VIRify output found for {analysis.accession} at {virify_source_base}, skipping optional copy"
-            )
-
-    # MAP follows the same rule: only publish outputs that the batch relation
-    # recorded as completed, then treat a missing optional directory as a no-op.
-    if batch_analysis_job.map_status == AssemblyAnalysisPipelineStatus.COMPLETED:
-        map_source_base = (
-            batch.get_pipeline_workspace(AssemblyAnalysisPipeline.MAP)
-            / assembly_accession
-        )
-        if map_source_base.exists():
-            map_copy_success, map_copy_errors = copy_schema_directories(
-                schema=MapResultSchema(),
-                source_base=map_source_base,
-                destination_base=destination_base,
-                timeout=timeout,
-            )
-            if not map_copy_success:
-                logger.error(
-                    f"MAP for {analysis.accession} copy for {assembly_accession} failed"
-                )
-            copy_errors.extend(map_copy_errors)
-        else:
-            logger.info(
-                f"No MAP output found for {analysis.accession} at {map_source_base}, skipping optional copy"
-            )
+        if errors:
+            logger.error(f"{pipeline.label} copy for {analysis.accession} failed")
+        copy_errors.extend(errors)
 
     if copy_errors:
         error_summary = "; ".join(error.message for error in copy_errors)
@@ -417,13 +412,19 @@ def copy_schema_directories(
     source_base: Path,
     destination_base: Path,
     timeout: int = 14400,
-) -> tuple[bool, list[CopyError]]:
+) -> list[CopyError]:
     """Copy all top-level directories defined by a pipeline result schema.
 
-    It returns a tuple, the first element is a boolean indicating success, and the
-    second element is a list of CopyError objects.
+    It does not validate: the import validated the results. The copy runs only for results
+    that passed (batch: pipeline status COMPLETED; out-of-production: the analysis is not
+    ANALYSIS_QC_FAILED). Only a missing required directory fails the copy (see
+    :func:`copy_schema_directory`).
 
-    :return: A tuple containing a boolean indicating success and a list of CopyError objects.
+    :param schema: The result schema of the pipeline.
+    :param source_base: The results directory of the run, e.g. ``<workspace>/<assembly>``.
+    :param destination_base: Root directory for copied results.
+    :param timeout: Timeout in seconds for each move-data deployment.
+    :return: The copy errors. Empty when all the directories were copied.
     """
 
     logger = get_run_logger()
@@ -434,24 +435,23 @@ def copy_schema_directories(
     )
 
     for directory_schema in schema.directories:
-
-        copy_success, copy_directory_errors = copy_schema_directory(
-            directory_schema=directory_schema,
-            source_base=source_base,
-            destination_base=destination_base,
-            timeout=timeout,
+        errors.extend(
+            copy_schema_directory(
+                directory_schema=directory_schema,
+                source_base=source_base,
+                destination_base=destination_base,
+                timeout=timeout,
+            )
         )
-        errors.extend(copy_directory_errors)
 
-    copy_success = len(errors) == 0
-    if copy_success:
+    if not errors:
         logger.info(f"Copied {schema.pipeline_name} schema directories")
     else:
         logger.error(
             f"Failed to copy {len(errors)} {schema.pipeline_name} schema directories"
         )
 
-    return copy_success, errors
+    return errors
 
 
 @task
@@ -460,26 +460,48 @@ def copy_schema_directory(
     source_base: Path,
     destination_base: Path,
     timeout: int = 14400,
-) -> tuple[bool, list[CopyError]]:
+) -> list[CopyError]:
     """
     Copy result directories according to the schema's external folder mapping.
 
     ``external_folder_name`` is the copy boundary. When it is set, this function
     copies that schema directory as one tree and stops there; child schemas are
-    intentionally ignored because validation has already checked the expected
-    nested files and directories. When it is not set, the schema node is treated
+    intentionally ignored because the import validated the expected nested files
+    and directories. When it is not set, the schema node is treated
     as an internal grouping/container and only its children can become copy
     destinations.
 
     :param directory_schema: Schema node to inspect for a copy destination.
-    :param source_base: Directory containing ``directory_schema.folder_name``.
+    :param source_base: Directory that contains ``directory_schema.folder_name``.
     :param destination_base: Root directory for copied results.
     :param timeout: Timeout in seconds for each move-data deployment.
-    :return: ``(success, errors)`` for this schema branch.
+    :return: The copy errors of this schema branch. Empty when all of it was copied.
     """
 
     logger = get_run_logger()
     source = source_base / directory_schema.folder_name
+    if not source.exists():
+        if DirectoryExistsRule in directory_schema.validation_rules:
+            # The copy does not validate: it trusts the import, which validated the results
+            # and set the pipeline status. But the sync deployment can also run alone (for
+            # example after an import that crashed), so check this cheap part again.
+            # TODO: add an IMPORTED pipeline status, copy only those results, and remove this check.
+            message = f"Required directory {source} is missing"
+            logger.error(message)
+            return [
+                CopyError(
+                    pipeline_name=directory_schema.folder_name,
+                    source=source,
+                    message=message,
+                )
+            ]
+        # An absent optional directory (e.g. rnas/ when no RNA is found): nothing to copy
+        logger.info(
+            f"Schema directory {directory_schema.folder_name} is not in {source_base}; "
+            f"nothing to copy"
+        )
+        return []
+
     if not directory_schema.external_folder_name:
         # Unmapped schema nodes are structure only. Walk down until a mapped
         # child is found, but do not copy the container itself.
@@ -488,18 +510,17 @@ def copy_schema_directory(
             f"checking {len(directory_schema.subdirectories)} child directories"
         )
         errors: list[CopyError] = []
-        success = False
         for subdirectory_schema in directory_schema.subdirectories:
-            subdirectory_success, subdirectory_errors = copy_schema_directory(
-                directory_schema=subdirectory_schema,
-                source_base=source,
-                destination_base=destination_base,
-                timeout=timeout,
+            errors.extend(
+                copy_schema_directory(
+                    directory_schema=subdirectory_schema,
+                    source_base=source,
+                    destination_base=destination_base,
+                    timeout=timeout,
+                )
             )
-            errors.extend(subdirectory_errors)
-            success = success or subdirectory_success
 
-        if success:
+        if not errors:
             logger.info(
                 f"Finished child copy checks for unmapped schema directory {directory_schema.folder_name}"
             )
@@ -508,7 +529,7 @@ def copy_schema_directory(
                 f"Failed child copy checks for unmapped schema directory {directory_schema.folder_name}: "
                 f"{len(errors)} errors"
             )
-        return success, errors
+        return errors
 
     # A mapped schema node owns the destination path, so copy it as a single
     # directory tree and stop instead of spawning rsyncs for nested schemas.
@@ -517,14 +538,13 @@ def copy_schema_directory(
         f"Schema directory {directory_schema.folder_name} maps to {directory_schema.external_folder_name}; "
         f"copying {source} to {destination}"
     )
-    success, errors = copy_pipeline_results(
+    return copy_pipeline_results(
         pipeline_name=directory_schema.folder_name,
         source=source,
         destination=destination,
         timeout=timeout,
+        include_patterns=directory_schema.copy_include_patterns,
     )
-
-    return success, errors
 
 
 @task
@@ -533,25 +553,22 @@ def copy_pipeline_results(
     source: Path,
     destination: Path,
     timeout: int = 14400,
-) -> tuple[bool, list[CopyError]]:
-    """Copy one pipeline result directory if present."""
+    include_patterns: list[str] | None = None,
+) -> list[CopyError]:
+    """Copy one pipeline result directory if present.
+
+    :param pipeline_name: Name for the log messages and the errors.
+    :param source: The directory to copy.
+    :param destination: The directory to copy to.
+    :param timeout: Timeout in seconds for the move-data deployment.
+    :param include_patterns: rsync include patterns of the files to copy, relative to ``source``.
+        When set, they replace the extension filter: a pattern such as ``/gff/**``
+        copies all the files that match it, of any type.
+        Default: all the files with an extension in ``PUBLISHED_EXTENSIONS``.
+    :return: The copy errors. Empty when the copy succeeded.
+    """
     logger = get_run_logger()
 
-    allowed_extensions = [
-        "yml",
-        "yaml",
-        "txt",
-        "html",
-        "json",
-        "fa",
-        "fasta",
-        "fai",
-        "tsv",
-        "csv",
-        "gz",
-        "csi",
-        "gzi",
-    ]
     command = cli_command(
         [
             "rsync",
@@ -559,7 +576,11 @@ def copy_pipeline_results(
             "--prune-empty-dirs",
             "--include=*/",
         ]
-        + [f"--include=*.{ext}" for ext in allowed_extensions]
+        + (
+            [f"--include={pattern}" for pattern in include_patterns]
+            if include_patterns
+            else [f"--include=*.{ext}" for ext in PUBLISHED_EXTENSIONS]
+        )
         + ["--exclude=*"]
     )
 
@@ -581,7 +602,7 @@ def copy_pipeline_results(
     except Exception as exc:
         message = f"{pipeline_name} copy failed: {exc}"
         logger.error(message)
-        return False, [
+        return [
             CopyError(
                 pipeline_name=pipeline_name,
                 source=source,
@@ -591,4 +612,4 @@ def copy_pipeline_results(
 
     logger.info(f"{pipeline_name} mover flowrun is {flowrun}")
 
-    return True, []
+    return []

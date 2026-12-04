@@ -90,3 +90,38 @@ def test_is_running_with_running_asa(assembly_with_analyses, tmp_path):
     assert batch.is_running() is True
     assert batch.is_running(AssemblyAnalysisPipeline.ASA) is True
     assert batch.is_running(AssemblyAnalysisPipeline.VIRIFY) is False
+
+
+@pytest.mark.django_db(transaction=True)
+def test_update_pipeline_status_counts_counts_no_results(
+    assembly_with_analyses, tmp_path
+):
+    """NO_RESULTS has its own count: it is not COMPLETED and not FAILED."""
+    study = assembly_with_analyses[0].study
+    batch = (
+        workflows.models.AssemblyAnalysisBatch.objects.get_or_create_batches_for_study(
+            study=study,
+            pipeline=analyses.models.Analysis.PipelineVersions.v6,
+            workspace_dir=tmp_path,
+        )[0]
+    )
+    first = batch.batch_analyses.first()
+    batch.batch_analyses.update(
+        virify_status=workflows.models.AssemblyAnalysisPipelineStatus.COMPLETED
+    )
+    batch.batch_analyses.filter(id=first.id).update(
+        virify_status=workflows.models.AssemblyAnalysisPipelineStatus.NO_RESULTS
+    )
+
+    batch.update_pipeline_status_counts(AssemblyAnalysisPipeline.VIRIFY)
+
+    counts = batch.pipeline_status_counts.virify
+    assert counts.no_results == 1
+    assert counts.completed == batch.batch_analyses.count() - 1
+    assert counts.failed == 0
+
+
+def test_pipeline_status_counts_loads_json_without_no_results():
+    """Counts stored before NO_RESULTS existed still load."""
+    counts = PipelineStatusCounts.model_validate({"completed": 2, "failed": 1})
+    assert counts.no_results == 0
