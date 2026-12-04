@@ -18,6 +18,9 @@ from workflows.flows.analysis.assembly.flows.sync_assembly_batch_results import 
     update_external_results_dirs_from_copy_results,
     update_results_dirs_from_copy_results,
 )
+from workflows.flows.analysis.assembly.tasks.process_import_results import (
+    exclude_failed_analyses,
+)
 from workflows.models import AssemblyAnalysisPipeline
 from workflows.prefect_utils.flows_utils import django_db_task as task
 
@@ -40,9 +43,9 @@ def copy_out_of_production_assembly_analysis_results(
     study = Study.objects.get(id=study_id)
 
     analysis_ids_ready_for_copy = list(
-        Analysis.objects.filter(id__in=analysis_ids)
-        .publishable()
-        .values_list("id", flat=True)
+        exclude_failed_analyses(
+            Analysis.objects.filter(id__in=analysis_ids)
+        ).values_list("id", flat=True)
     )
 
     study_prefix = accession_prefix_separated_dir_path(study.first_accession, -3)
@@ -143,8 +146,8 @@ def copy_single_out_of_production_analysis_results(
     to avoid branching and readability reduction in `copy_single_analysis_results`.
     FIXME: Could be refactored in the future (ochkalova).
     Unlike :func:`copy_single_analysis_results`, there is no batch relation to check
-    per-pipeline completion status against. Call it only for a publishable analysis
-    (``Analysis.objects.publishable``): the import validated its results, so the copy does not
+    per-pipeline completion status against. Call it only for an analysis that is not failed
+    (see :func:`exclude_failed_analyses`): the import validated its results, so the copy does not
     validate. ASA is always copied. VIRify is copied only if it made results for the assembly
     (``has_results``), and MAP only if its result directory is present under ``results_workspace``.
 

@@ -38,6 +38,7 @@ from workflows.flows.analysis.assembly.tasks.create_analyses_for_assemblies impo
     create_analyses_for_assemblies,
 )
 from workflows.flows.analysis.assembly.tasks.process_import_results import (
+    exclude_failed_analyses,
     mark_analyses_with_failed_status,
 )
 from workflows.flows.analysis.assembly.tasks.set_post_assembly_analysis_states import (
@@ -287,9 +288,9 @@ def import_out_of_production_assembly_analysis_results(
     # Only the published analyses: STEP 6 recorded the failures
     published_assembly_accessions = [
         analysis.assembly.first_accession
-        for analysis in Analysis.objects.filter(id__in=exported_analysis_ids)
-        .publishable()
-        .select_related("assembly")
+        for analysis in exclude_failed_analyses(
+            Analysis.objects.filter(id__in=exported_analysis_ids)
+        ).select_related("assembly")
     ]
     generate_assembly_analysis_pipeline_summary(
         study_accession=mgnify_study.accession,
@@ -478,9 +479,9 @@ def import_out_of_production_analysis_results(
     """
     # Not failed by the ASA reports or by an earlier pipeline
     analyses = list(
-        Analysis.objects.filter(id__in=analysis_ids)
-        .publishable()
-        .select_related("assembly")
+        exclude_failed_analyses(
+            Analysis.objects.filter(id__in=analysis_ids)
+        ).select_related("assembly")
     )
     base_path = results_path / pipeline_type.value
     if not base_path.exists():

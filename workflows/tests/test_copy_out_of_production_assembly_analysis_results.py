@@ -16,6 +16,9 @@ from workflows.flows.analysis.assembly.tasks.copy_out_of_production_assembly_ana
     copy_out_of_production_assembly_analysis_results,
     copy_single_out_of_production_analysis_results,
 )
+from workflows.flows.analysis.assembly.tasks.process_import_results import (
+    exclude_failed_analyses,
+)
 from workflows.models import AssemblyAnalysisPipeline
 
 
@@ -352,7 +355,7 @@ class TestCopySingleOutOfProductionAnalysisResults:
 
 
 @pytest.mark.django_db
-def test_publishable_excludes_qc_failed(
+def test_exclude_failed_analyses_excludes_qc_failed(
     raw_reads_mgnify_study, raw_reads_mgnify_sample, mgnify_assemblies
 ):
     analyses = [
@@ -367,7 +370,9 @@ def test_publishable_excludes_qc_failed(
     analyses[1].mark_status(Analysis.AnalysisStates.ANALYSIS_QC_FAILED)
 
     assert list(
-        Analysis.objects.filter(id__in=[a.id for a in analyses]).publishable()
+        exclude_failed_analyses(
+            Analysis.objects.filter(id__in=[a.id for a in analyses])
+        )
     ) == [analyses[0]]
 
 
