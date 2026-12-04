@@ -13,6 +13,7 @@ from workflows.data_io_utils.legacy_emg_dbs import (
     LegacyStudy,
     legacy_emg_db_session,
 )
+from workflows.ena_utils.requestors import ENAAccessException
 from workflows.flows.legacy.flows.import_legacy_analyses import (
     import_all_legacy_analyses,
     import_legacy_analyses,
@@ -30,6 +31,26 @@ from workflows.prefect_utils.testing_utils import (
     run_flow_and_capture_logs,
     should_not_mock_httpx_requests_to_prefect_server,
 )
+
+
+@pytest.fixture
+def inline_legacy_study_submission(monkeypatch):
+    """Let study tasks share the in-memory SQLite test database.
+
+    Production submits these tasks to separate processes. Those processes cannot
+    share the SQLite fixture. These tests instead run each task synchronously in
+    the main thread, with the same database connection and HTTP mocks.
+    ``return_state=True`` preserves the ``.result()`` interface used by the flow.
+    """
+    import workflows.flows.legacy.flows.import_legacy_analyses as target_module
+
+    monkeypatch.setattr(
+        target_module.import_legacy_study,
+        "submit",
+        lambda **parameters: target_module.import_legacy_study(
+            **parameters, return_state=True
+        ),
+    )
 
 
 def test_legacy_db(in_memory_legacy_emg_db):
@@ -87,6 +108,7 @@ def test_mongo_functional_mock(mock_mongo_client_for_taxonomy_and_protein_functi
 @pytest.mark.httpx_mock(should_mock=should_not_mock_httpx_requests_to_prefect_server)
 @pytest.mark.django_db(transaction=True)
 def test_import_all_legacy_analyses_filtering(
+    inline_legacy_study_submission,
     prefect_harness,
     in_memory_legacy_emg_db,
     monkeypatch,
@@ -135,22 +157,52 @@ def test_import_all_legacy_analyses_filtering(
 
     # Test filtering with mgys_after=0 (default)
     # Should import both
-    importer_flow_run_all = run_flow_and_capture_logs(
-        import_all_legacy_analyses, mgys_after=0
+    attempts = []
+    import_study = target_module.import_legacy_study.fn
+
+    def fail_second_study_once(mgys: str, fetch_functions: bool = False):
+        attempts.append(mgys)
+        if mgys == "MGYS00005001" and attempts.count(mgys) == 1:
+            raise ENAAccessException("Temporary ENA failure")
+        return import_study(mgys=mgys, fetch_functions=fetch_functions)
+
+    monkeypatch.setattr(target_module.import_legacy_study, "fn", fail_second_study_once)
+    retrying_flow = import_all_legacy_analyses.with_options(
+        retries=1, retry_delay_seconds=0
     )
+    importer_flow_run_all = run_flow_and_capture_logs(retrying_flow, mgys_after=0)
     assert "Found 2 legacy studies to import" in importer_flow_run_all.logs
+    assert attempts == ["MGYS00005000", "MGYS00005001", "MGYS00005001"]
+
+    # A new flow run must import both studies again.
+    run_flow_and_capture_logs(retrying_flow, mgys_after=0)
+    assert attempts[-2:] == ["MGYS00005000", "MGYS00005001"]
+    assert len(attempts) == 5
 
 
 @pytest.mark.httpx_mock(should_mock=should_not_mock_httpx_requests_to_prefect_server)
 @pytest.mark.django_db(transaction=True)
 def test_prefect_import_v5_analyses_flow(
     prefect_harness,
+    monkeypatch,
     mock_legacy_emg_db_session,
     mock_mongo_client_for_taxonomy_and_protein_functions,
     ninja_api_client,
     ena_any_sample_metadata,
     httpx_mock,
 ):
+    import workflows.flows.legacy.flows.import_legacy_analyses as target_module
+
+    monkeypatch.setattr(
+        target_module,
+        "sync_legacy_study_metadata",
+        target_module.sync_legacy_study_metadata.with_options(retry_delay_seconds=0),
+    )
+    httpx_mock.add_response(
+        url=re.compile(r".*result=study.*ERP1.*"),
+        status_code=500,
+        text="<!doctype html><title>Error: 500</title>",
+    )
     httpx_mock.add_response(
         url=re.compile(
             r".*result=study.*ERP1.*"  # any query for ERP1, like checking public availability
@@ -414,6 +466,7 @@ def test_legacy_assembly_import_matches_by_erz_accession(prefect_harness):
 @pytest.mark.httpx_mock(should_mock=should_not_mock_httpx_requests_to_prefect_server)
 @pytest.mark.django_db(transaction=True)
 def test_prefect_import_all_legacy_analyses_flow(
+    inline_legacy_study_submission,
     prefect_harness,
     mock_legacy_emg_db_session,
     mock_mongo_client_for_taxonomy,
@@ -435,3 +488,20 @@ def test_prefect_import_all_legacy_analyses_flow(
 
     assert Study.objects.filter(accession="MGYS00005000").exists()
     assert Analysis.objects.filter(id=12345).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_legacy_ena_retry_exhaustion(prefect_harness, mocker):
+    import workflows.flows.legacy.flows.import_legacy_analyses as target_module
+
+    mocker.patch("ena.models.Study.objects.get")
+    privacy = mocker.patch.object(
+        target_module,
+        "sync_privacy_state_of_ena_study_and_derived_objects",
+        side_effect=ENAAccessException("Temporary ENA failure"),
+    )
+    with pytest.raises(ENAAccessException):
+        target_module.sync_legacy_study_metadata.with_options(retry_delay_seconds=0)(
+            "ERP1"
+        )
+    assert privacy.call_count == 5
