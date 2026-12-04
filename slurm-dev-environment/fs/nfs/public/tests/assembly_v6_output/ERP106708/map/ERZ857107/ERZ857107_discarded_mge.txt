@@ -1,0 +1,1 @@
+ERZ101_2|insertion_sequence-10:400	insertion_sequence	mge<500bp

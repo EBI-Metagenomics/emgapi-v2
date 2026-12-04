@@ -1,3 +1,5 @@
+import csv
+import tempfile
 import uuid
 from pathlib import Path
 from typing import List, Union
@@ -59,7 +61,8 @@ def generate_assembly_analysis_pipeline_batch_summary(
     """
     Generate a study summary file for a single assembly analysis batch.
 
-    It will use the analyses where the workflow_status for ASA is set to COMPLETED.
+    It summarises only the published analyses (``AssemblyAnalysisBatch.publishable_batch_analyses``):
+    ASA completed, and VIRify and MAP completed or without results. It makes no summary when no analysis is published.
 
     The study summaries are written to the study.results_dir, these are partial files for a batch.
     They will be merged later, and the assumption is that they live in this directory.
@@ -83,10 +86,17 @@ def generate_assembly_analysis_pipeline_batch_summary(
 
     # ASA workspace contains the analysis results
     asa_workspace = assembly_batch.get_pipeline_workspace(AssemblyAnalysisPipeline.ASA)
+    assembly_accessions = [
+        batch_analysis.analysis.assembly.first_accession
+        for batch_analysis in assembly_batch.publishable_batch_analyses().select_related(
+            "analysis__assembly"
+        )
+    ]
 
     return generate_assembly_analysis_pipeline_summary(
         study_accession=study.accession,
         asa_workspace=asa_workspace,
+        assembly_accessions=assembly_accessions,
         output_prefix=str(assembly_batch.id),
     )
 
@@ -95,6 +105,7 @@ def generate_assembly_analysis_pipeline_batch_summary(
 def generate_assembly_analysis_pipeline_summary(
     study_accession: str,
     asa_workspace: Path,
+    assembly_accessions: List[str],
     output_prefix: Union[str, None] = None,
     output_dir: Union[Path, None] = None,
 ) -> Union[List[Path], None]:
@@ -104,8 +115,9 @@ def generate_assembly_analysis_pipeline_summary(
     The study summaries are written to the study.results_dir.
 
     :param study_accession: Accession of the Study to summarize annotation results for.
-    :param asa_workspace: Directory containing the ASA end-of-run reports
-        (``analysed_assemblies.csv``) to summarise.
+    :param asa_workspace: Directory with one folder of ASA results for each assembly.
+    :param assembly_accessions: The assemblies to summarise: the published analyses.
+        If the list is empty, no summary is made.
     :param output_prefix: Prefix for the generated summary file names.
         Defaults to the study's first accession. Batch summary runs
         override this with their own identifier, because each batch
@@ -113,10 +125,16 @@ def generate_assembly_analysis_pipeline_summary(
     :param output_dir: Directory to write the summaries to. Defaults to
         ``<results_dir>/<pipeline>_<version>/summaries``, where batch partials
         are kept until they are merged.
-    :return: List of paths to the study summary files generated
+    :return: List of paths to the study summary files generated, or None if no assembly was given
     """
 
     logger = get_run_logger()
+
+    if not assembly_accessions:
+        logger.warning(
+            f"No published analyses for {study_accession}: no study summary is made"
+        )
+        return None
 
     study = Study.objects.get(accession=study_accession)
 
@@ -125,8 +143,6 @@ def generate_assembly_analysis_pipeline_summary(
 
     # Ensure the study has a canonical results_dir to write summaries to.
     study.set_results_dir_default()
-
-    assemblies_csv = asa_workspace / "analysed_assemblies.csv"
 
     pipeline_config = EMG_CONFIG.assembly_analysis_pipeline
     summary_dir = Directory(
@@ -139,9 +155,18 @@ def generate_assembly_analysis_pipeline_summary(
     )
     summary_dir.path.mkdir(parents=True, exist_ok=True)
 
-    return _run_assembly_summary_generator(
-        output_dir=summary_dir.path,
-        asa_workspace=asa_workspace,
-        assemblies_csv=assemblies_csv,
-        output_prefix=output_prefix or study.first_accession,
-    )
+    # The toolkit reads a CSV without header: one "<accession>,success" row for each assembly.
+    # Not in the ASA workspace (pipeline output) or in the summaries folder (merged and copied).
+    with tempfile.TemporaryDirectory() as temp_dir:
+        assemblies_csv = Path(temp_dir) / "published_assemblies.csv"
+        with assemblies_csv.open("w", newline="") as csv_file:
+            csv.writer(csv_file).writerows(
+                [accession, "success"] for accession in assembly_accessions
+            )
+
+        return _run_assembly_summary_generator(
+            output_dir=summary_dir.path,
+            asa_workspace=asa_workspace,
+            assemblies_csv=assemblies_csv,
+            output_prefix=output_prefix or study.first_accession,
+        )

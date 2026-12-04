@@ -25,6 +25,9 @@ from workflows.ena_utils.webin_owner_utils import validate_and_set_webin_owner
 from workflows.flows.analysis.assembly.tasks.create_analyses_for_assemblies import (
     create_analyses_for_assemblies,
 )
+from workflows.flows.analysis.pipeline_versions import (
+    get_current_pipeline_version_for_experiment_type,
+)
 from workflows.flows.assemble_study import get_biomes_as_choices
 from workflows.prefect_utils.analyses_models_helpers import (
     add_study_watchers,
@@ -56,6 +59,9 @@ def analysis_assembly_study(
     :param contaminant_reference: Optional contaminant reference name to use for ASA decontamination. See: https://github.com/EBI-Metagenomics/assembly-analysis-pipeline/blob/main/docs/usage.md#samplesheet-input
     """
     logger = get_run_logger()
+    pipeline_version = get_current_pipeline_version_for_experiment_type(
+        analyses.models.Analysis.ExperimentTypes.ASSEMBLY
+    )
 
     # Study fetching and creation
     ena_study = ena.models.Study.objects.get_ena_study(study_accession)
@@ -117,9 +123,9 @@ def analysis_assembly_study(
             wait_for_input=AnalyseStudyInput.with_initial_data(
                 **initial_data,
                 description=_(f"""\
-                        **Assembly Analysis V6**
+                        **Assembly Analysis {pipeline_version.label}**
                         This will analyse all {len(assemblies_accessions)} assemblies of study {ena_study.accession} \
-                        using [Assembly Analysis Pipeline V6](https://github.com/EBI-Metagenomics/assembly-analysis-pipeline).
+                        using [Assembly Analysis Pipeline {pipeline_version.label}](https://github.com/EBI-Metagenomics/assembly-analysis-pipeline).
 
                         {"**Biome tagger** Please select a Biome for the entire study " + f"[{ena_study.accession}: {ena_study.title}](https://www.ebi.ac.uk/ena/browser/view/{ena_study.accession})." if needs_biome else f"Biome is already set to {mgnify_study.biome} — change here if needed."}
 
@@ -175,14 +181,14 @@ def analysis_assembly_study(
     create_analyses_for_assemblies(
         mgnify_study.id,
         assemblies_accessions,
-        pipeline=analyses.models.Analysis.PipelineVersions.v6,
+        pipeline=pipeline_version,
     )
 
     # Create batches for study analyses (handles chunking, duplicate checking, safety caps)
     batches = (
         workflows.models.AssemblyAnalysisBatch.objects.get_or_create_batches_for_study(
             study=mgnify_study,
-            pipeline=analyses.models.Analysis.PipelineVersions.v6,
+            pipeline=pipeline_version,
             max_analyses=EMG_CONFIG.assembly_analysis_pipeline.max_analyses_per_study,
             workspace_dir=Path(workspace_dir),
             contaminant_reference=contaminant_reference,

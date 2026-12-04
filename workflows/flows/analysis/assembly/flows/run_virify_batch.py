@@ -12,8 +12,8 @@ from activate_django_first import EMG_CONFIG
 from workflows.flows.analyse_study_tasks.cleanup_pipeline_directories import (
     remove_dir,
 )
-from workflows.flows.analysis.assembly.flows.import_virify_batch import (
-    import_virify_batch,
+from workflows.flows.analysis.assembly.flows.import_pipeline_batch import (
+    import_pipeline_batch,
 )
 from workflows.flows.analysis.assembly.utils.status_update_hooks import (
     update_batch_status_counts,
@@ -50,8 +50,8 @@ def run_virify_batch(assembly_analyses_batch_id: uuid.UUID):
     It expects the analyses to have been completed by ASA at this point. It will select those
     analyses and uses the ASA end-of-run virify samplesheet to pick up the assemblies to execute.
 
-    The flow is idempotent: analyses that are already COMPLETED for VIRify will be skipped.
-    Only analyses with asa_status=COMPLETED and virify_status!=COMPLETED will be processed.
+    The flow is idempotent: analyses that are already COMPLETED or NO_RESULTS for VIRify will be skipped.
+    Only analyses with asa_status=COMPLETED and virify_status not in (COMPLETED, NO_RESULTS) will be processed.
 
     It doesn't validate the results or import them, but the results will be stored in the batch workspace.
 
@@ -101,6 +101,10 @@ def _run_virify_batch(assembly_analyses_batch_id: uuid.UUID):
             )
             return
 
+        # Stop before the batch changes: this flow is also a standalone deployment, and it runs
+        # the configured revision, so a batch of another version (e.g. v6 after the v6.1 upgrade) cannot run.
+        assembly_analysis_batch.check_pipeline_version_is_configured()
+
         assembly_analysis_batch.virify_flow_run_id = flow_run.id
         assembly_analysis_batch.save()
 
@@ -112,9 +116,15 @@ def _run_virify_batch(assembly_analyses_batch_id: uuid.UUID):
 
     # Check if all analyses are already completed for VIRify
     # Only process analyses that completed ASA but haven't completed VIRify yet
+    # (NO_RESULTS: VIRify finished and found no viral sequence, so do not run it again)
     analyses_to_process = assembly_analysis_batch.batch_analyses.filter(
         asa_status=AssemblyAnalysisPipelineStatus.COMPLETED
-    ).exclude(virify_status=AssemblyAnalysisPipelineStatus.COMPLETED)
+    ).exclude(
+        virify_status__in=[
+            AssemblyAnalysisPipelineStatus.COMPLETED,
+            AssemblyAnalysisPipelineStatus.NO_RESULTS,
+        ]
+    )
 
     if not analyses_to_process.exists():
         logger.info(
@@ -202,7 +212,6 @@ def _run_virify_batch(assembly_analyses_batch_id: uuid.UUID):
             "-resume",
             ("-work-dir", nextflow_workdir),
             ("--samplesheet", virify_samplesheet_path),
-            "--use_proteins",
             ("--output", virify_outdir),
             EMG_CONFIG.slurm.use_nextflow_tower and "-with-tower",
             ("-ansi-log", "false"),
@@ -246,19 +255,10 @@ def _run_virify_batch(assembly_analyses_batch_id: uuid.UUID):
     else:
         remove_dir(nextflow_workdir)  # will also delete past "abandoned" nextflow files
 
+        # The analyses stay RUNNING: the import sets COMPLETED after it imports the results
         logger.info("VIRify pipeline completed successfully")
-
-        # Mark only RUNNING analyses as VIRify completed (don't overwrite already-COMPLETED ones)
-        completed_count = assembly_analysis_batch.batch_analyses.filter(
-            virify_status=AssemblyAnalysisPipelineStatus.RUNNING
-        ).update(virify_status=AssemblyAnalysisPipelineStatus.COMPLETED)
-
-        logger.info(
-            f"Marked {completed_count} analyses as VIRify completed "
-            f"(out of {assembly_analysis_batch.total_analyses} total)"
-        )
 
     ##################
     # Import results #
     ##################
-    import_virify_batch(assembly_analyses_batch_id=assembly_analysis_batch.id)
+    import_pipeline_batch(assembly_analysis_batch.id, AssemblyAnalysisPipeline.VIRIFY)

@@ -21,9 +21,13 @@ def test_analyses_of_private_study_are_private(
     created_analyses = create_analyses_for_assemblies(
         raw_reads_mgnify_study.id,
         [assembly.first_accession for assembly in mgnify_assemblies],
+        analyses.models.Analysis.PipelineVersions.v6_1,
     )
 
     assert len(created_analyses) == len(mgnify_assemblies)
     for analysis in created_analyses:
+        assert (
+            analysis.pipeline_version == analyses.models.Analysis.PipelineVersions.v6_1
+        )
         assert analysis.is_private
         assert analysis.webin_submitter == "Webin-1"

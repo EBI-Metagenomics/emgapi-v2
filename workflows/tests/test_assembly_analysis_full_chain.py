@@ -11,9 +11,12 @@ from analyses.models import (
 from workflows.flows.analysis.assembly.flows.run_assembly_analysis_pipeline_batch import (
     run_assembly_batch,
 )
+from workflows.flows.analysis.assembly.utils.import_result import (
+    ImportOutcome,
+    ImportResult,
+)
 from workflows.models import (
     AssemblyAnalysisBatch,
-    AssemblyAnalysisBatchAnalysis,
     AssemblyAnalysisPipeline,
     AssemblyAnalysisPipelineStatus,
 )
@@ -39,6 +42,11 @@ def setup_asa_output_helpers(asa_outdir: Path, assembly_accession: str):
     cds_gff = cds_dir / f"{assembly_accession}_predicted_cds.gff.gz"
     with gzip.open(cds_gff, "wt") as f:
         f.write("##gff-version 3\n# Mock CDS GFF content")
+
+    # Create CDS protein FASTA file (required for MAP)
+    cds_faa = cds_dir / f"{assembly_accession}_predicted_cds.faa.gz"
+    with gzip.open(cds_faa, "wt") as f:
+        f.write(">awesome_contig_1\nMKKL")
 
     # Create QC filtered contigs (required for MAP)
     qc_dir = assembly_dir / settings.EMG_CONFIG.assembly_analysis_pipeline.qc_folder
@@ -72,6 +80,14 @@ def setup_asa_output_helpers(asa_outdir: Path, assembly_accession: str):
     # Create analysed_assemblies.csv (required for set_post_assembly_analysis_states)
     analysed_assemblies_csv = asa_outdir / "analysed_assemblies.csv"
     analysed_assemblies_csv.write_text(f"{assembly_accession},completed")
+
+
+def import_all(analyses, pipeline, base_path) -> list[ImportResult]:
+    """Mock of validate_and_import_analyses: the results of all the analyses are imported."""
+    return [
+        ImportResult(analysis_id=analysis.id, outcome=ImportOutcome.IMPORTED)
+        for analysis in analyses
+    ]
 
 
 def setup_virify_output_helpers(virify_outdir: Path, assembly_accession: str):
@@ -109,15 +125,17 @@ def setup_map_output_helpers(map_outdir: Path, assembly_accession: str):
     gff_dir.mkdir(parents=True, exist_ok=True)
 
     # Create MAP GFF file in the gff subdirectory to match schema expectation
-    map_gff = gff_dir / f"{assembly_accession}_user_mobilome_full.gff.gz"
+    map_gff = gff_dir / f"{assembly_accession}_user_mobilome_extra.gff.gz"
     with gzip.open(map_gff, "wt") as f:
         f.write("##gff-version 3\n# Mock MAP GFF content")
+    map_gff.with_suffix(".gz.gzi").touch(exist_ok=True)
+    map_gff.with_suffix(".gz.csi").touch(exist_ok=True)
 
-    gzi = map_gff.with_suffix(".gz.gzi")
-    gzi.touch(exist_ok=True)
-
-    csi = map_gff.with_suffix(".gz.csi")
-    csi.touch(exist_ok=True)
+    # MAP always writes the QC reports in the results directory of the assembly
+    (assembly_dir / f"{assembly_accession}_discarded_mge.txt").touch()
+    (assembly_dir / f"{assembly_accession}_overlap_report.txt").write_text(
+        "contig\tcoord_1\tcoord_2\n"
+    )
 
 
 @pytest.mark.django_db(transaction=True)
@@ -134,7 +152,7 @@ def setup_map_output_helpers(map_outdir: Path, assembly_accession: str):
     "workflows.flows.analysis.assembly.flows.import_asa_batch.set_post_assembly_analysis_states"
 )
 @patch(
-    "workflows.flows.analysis.assembly.flows.import_asa_batch.assembly_analysis_batch_results_importer"
+    "workflows.flows.analysis.assembly.flows.import_pipeline_batch.validate_and_import_analyses"
 )
 @patch(
     "workflows.flows.analysis.assembly.flows.run_assembly_analysis_pipeline_batch.generate_assembly_analysis_pipeline_batch_summary"
@@ -177,19 +195,14 @@ def test_full_chain_success(
 
     # Mock set_post_assembly_analysis_states to mark analyses as completed
     def mock_set_states_side_effect(assembly_current_outdir, assembly_analyses_ids):
-        """Mark all analyses as ASA Completed."""
-        batch_relations = AssemblyAnalysisBatchAnalysis.objects.filter(
-            analysis_id__in=assembly_analyses_ids
-        )
-        batch_relations.update(asa_status=AssemblyAnalysisPipelineStatus.COMPLETED)
-
+        """All the analyses pass the ASA reports: they stay RUNNING until the import."""
         for analysis_id in assembly_analyses_ids:
             analysis = Analysis.objects.get(id=analysis_id)
             analysis.status = Analysis.AnalysisStates.ANALYSIS_STARTED
             analysis.save()
 
     mock_set_post_states.side_effect = mock_set_states_side_effect
-    mock_import_analyses.return_value = []  # Import succeeds
+    mock_import_analyses.side_effect = import_all
 
     mock_make_samplesheet.return_value = (
         tmp_path / "samplesheet.csv",
@@ -203,11 +216,13 @@ def test_full_chain_success(
         sample=raw_reads_mgnify_sample[0],
         ena_study=raw_reads_mgnify_study.ena_study,
         assembly=mgnify_assemblies[0],
+        pipeline_version=Analysis.PipelineVersions.v6_1,
     )
 
     # Create batch
     batches = AssemblyAnalysisBatch.objects.get_or_create_batches_for_study(
         study=raw_reads_mgnify_study,
+        pipeline=Analysis.PipelineVersions.v6_1,
         workspace_dir=tmp_path,
         skip_completed=False,
     )
@@ -266,7 +281,7 @@ def test_full_chain_success(
     "workflows.flows.analysis.assembly.flows.run_assembly_analysis_pipeline_batch.flow_run"
 )
 @patch(
-    "workflows.flows.analysis.assembly.flows.import_asa_batch.assembly_analysis_batch_results_importer"
+    "workflows.flows.analysis.assembly.flows.import_pipeline_batch.validate_and_import_analyses"
 )
 @patch(
     "workflows.flows.analysis.assembly.flows.import_asa_batch.set_post_assembly_analysis_states"
@@ -307,10 +322,12 @@ def test_asa_failure_stops_chain(
         sample=raw_reads_mgnify_sample[0],
         ena_study=raw_reads_mgnify_study.ena_study,
         assembly=mgnify_assemblies[0],
+        pipeline_version=Analysis.PipelineVersions.v6_1,
     )
 
     batches = AssemblyAnalysisBatch.objects.get_or_create_batches_for_study(
         study=raw_reads_mgnify_study,
+        pipeline=Analysis.PipelineVersions.v6_1,
         workspace_dir=tmp_path,
         skip_completed=False,
     )
@@ -347,18 +364,18 @@ def test_asa_failure_stops_chain(
     "workflows.flows.analysis.assembly.flows.run_assembly_analysis_pipeline_batch.generate_assembly_analysis_pipeline_batch_summary"
 )
 @patch(
-    "workflows.flows.analysis.assembly.flows.import_asa_batch.assembly_analysis_batch_results_importer"
+    "workflows.flows.analysis.assembly.flows.import_pipeline_batch.validate_and_import_analyses"
 )
 @patch("workflows.flows.analysis.assembly.flows.run_map_batch.run_cluster_job")
 @patch("workflows.flows.analysis.assembly.flows.run_virify_batch.run_cluster_job")
 @patch(
-    "workflows.flows.analysis.assembly.flows.run_assembly_analysis_pipeline_batch.copy_assembly_batch_results"
+    "workflows.flows.analyse_study_tasks.shared.copy_v6_pipeline_results.copy_single_analysis_results"
 )
 def test_virify_failure_partial_results(
-    mock_copy_assembly_batch_results,
+    mock_copy_single_analysis_results,
     mock_virify_cluster_job,
     mock_map_cluster_job,
-    mock_assembly_analysis_batch_results_importer,
+    mock_validate_and_import,
     mock_generate_summary,
     mocked_set_post_states,
     mock_asa_flow_run,
@@ -377,18 +394,13 @@ def test_virify_failure_partial_results(
     # Set up mocks
     mock_asa_flow_run.id = "test_asa_flow_run_id"
     mock_asa_cluster_job.return_value = None
-    mock_assembly_analysis_batch_results_importer.re.return_value = None
+    mock_validate_and_import.side_effect = import_all
     mock_map_cluster_job.return_value = None
 
     # Mock ASA schema validation
     # TODO: this is repeated
     def mock_set_states_side_effect(_, assembly_analyses_ids):
-        """Mark all analyses as ASA Completed"""
-        batch_relations = AssemblyAnalysisBatchAnalysis.objects.filter(
-            analysis_id__in=assembly_analyses_ids
-        )
-        batch_relations.update(asa_status=AssemblyAnalysisPipelineStatus.COMPLETED)
-
+        """All the analyses pass the ASA reports: they stay RUNNING until the import."""
         for analysis_id in assembly_analyses_ids:
             analysis = Analysis.objects.get(id=analysis_id)
             analysis.status[Analysis.AnalysisStates.ANALYSIS_STARTED.value] = True
@@ -407,11 +419,13 @@ def test_virify_failure_partial_results(
         sample=raw_reads_mgnify_sample[0],
         ena_study=raw_reads_mgnify_study.ena_study,
         assembly=mgnify_assemblies[0],
+        pipeline_version=Analysis.PipelineVersions.v6_1,
     )
 
     # Create batch
     batches = AssemblyAnalysisBatch.objects.get_or_create_batches_for_study(
         study=raw_reads_mgnify_study,
+        pipeline=Analysis.PipelineVersions.v6_1,
         workspace_dir=tmp_path,
         skip_completed=False,
     )
@@ -455,6 +469,14 @@ def test_virify_failure_partial_results(
     # A pipeline failure stops summary generation.
     mock_generate_summary.assert_not_called()
 
+    # Nothing of the analysis is published, not even ASA (the flow stops before the batch copy)
+    mock_copy_single_analysis_results.assert_not_called()
+    analysis = batch.analyses.get()
+    assert not analysis.external_results_dir
+    assert not analysis.status.get(
+        Analysis.AnalysisStates.ANALYSIS_ANNOTATIONS_IMPORTED
+    )
+
 
 @pytest.mark.django_db(transaction=True)
 @patch(
@@ -467,7 +489,7 @@ def test_virify_failure_partial_results(
     "workflows.flows.analysis.assembly.flows.run_assembly_analysis_pipeline_batch.flow_run"
 )
 @patch(
-    "workflows.flows.analysis.assembly.flows.import_asa_batch.assembly_analysis_batch_results_importer"
+    "workflows.flows.analysis.assembly.flows.import_pipeline_batch.validate_and_import_analyses"
 )
 @patch(
     "workflows.flows.analysis.assembly.flows.import_asa_batch.set_post_assembly_analysis_states"
@@ -502,16 +524,11 @@ def test_asa_not_ready_for_virify(
     mock_asa_flow_run.id = "test_asa_flow_run_id"
     mock_asa_cluster_job.return_value = None  # ASA succeeds
     mock_generate_samplesheet.return_value = (tmp_path / "samplesheet.csv", "test_hash")
-    mock_import_analyses.return_value = []
+    mock_import_analyses.side_effect = import_all
 
     # Mock ASA schema validation
     def mock_set_states_side_effect(_, assembly_analyses_ids):
-        """Mark all analyses as ASA Completed"""
-        batch_relations = AssemblyAnalysisBatchAnalysis.objects.filter(
-            analysis_id__in=assembly_analyses_ids
-        )
-        batch_relations.update(asa_status=AssemblyAnalysisPipelineStatus.COMPLETED)
-
+        """All the analyses pass the ASA reports: they stay RUNNING until the import."""
         for analysis_id in assembly_analyses_ids:
             analysis = Analysis.objects.get(id=analysis_id)
             analysis.status = Analysis.AnalysisStates.ANALYSIS_STARTED
@@ -525,11 +542,13 @@ def test_asa_not_ready_for_virify(
         sample=raw_reads_mgnify_sample[0],
         ena_study=raw_reads_mgnify_study.ena_study,
         assembly=mgnify_assemblies[0],
+        pipeline_version=Analysis.PipelineVersions.v6_1,
     )
 
     # Create batch
     batches = AssemblyAnalysisBatch.objects.get_or_create_batches_for_study(
         study=raw_reads_mgnify_study,
+        pipeline=Analysis.PipelineVersions.v6_1,
         workspace_dir=tmp_path,
         skip_completed=False,
     )

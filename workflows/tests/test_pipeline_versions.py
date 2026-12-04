@@ -44,3 +44,19 @@ def test_get_current_amplicon_pipeline_version_mismatched_revision():
         get_current_pipeline_version_for_experiment_type(
             Analysis.ExperimentTypes.AMPLICON
         )
+
+
+@pytest.mark.parametrize(
+    "experiment_type",
+    [
+        Analysis.ExperimentTypes.ASSEMBLY,
+        Analysis.ExperimentTypes.HYBRID_ASSEMBLY,
+        Analysis.ExperimentTypes.LONG_READ_ASSEMBLY,
+    ],
+)
+def test_current_assembly_pipeline_version_is_v6_1(experiment_type):
+    assert (
+        get_current_pipeline_version_for_experiment_type(experiment_type)
+        == Analysis.PipelineVersions.v6_1
+    )
+

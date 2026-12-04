@@ -78,7 +78,7 @@ def make_samplesheet_assembly(
     sample_sheet_csv = queryset_to_samplesheet(
         queryset=assembly_batch_jobs,
         filename=output_dir
-        / f"{mgnify_study.ena_study.accession}_samplesheet_assembly-v6_{ss_hash}.csv",
+        / f"{mgnify_study.ena_study.accession}_samplesheet_assembly-{EMG_CONFIG.assembly_analysis_pipeline.pipeline_version}_{ss_hash}.csv",
         column_map=column_map,
         bludgeon=True,
     )
@@ -97,13 +97,14 @@ def make_samplesheet_for_map(
     Makes a samplesheet for a batch of assembly analyses for MAP.
 
     Uses the provided analysis_batch_job_ids to select specific analyses from the batch.
-    The task validates that mandatory ASA files (filtered contigs FASTA and predicted CDS GFF)
-    exist for each selected analysis.
+    The task validates that mandatory ASA files (filtered contigs FASTA, predicted CDS GFF and
+    predicted CDS FASTA) exist for each selected analysis.
 
     The samplesheet has the following columns:
     - sample: the assembly first_accession
     - assembly: the assembly filtered contigs fasta (from ASA)
-    - user_proteins_gff: the assembly analysis predicted CDS GFF file (from ASA)
+    - proteins_gff: the assembly analysis predicted CDS GFF file (from ASA)
+    - proteins_faa: the assembly analysis predicted CDS protein FASTA file (from ASA)
     - virify_gff: the VIRify GFF file (optional, only included if VIRify is COMPLETED and file exists)
 
     :param assembly_analysis_batch_id: The ID of the AssemblyAnalysisBatch
@@ -150,7 +151,13 @@ def make_samplesheet_for_map(
 
     # Create the samplesheet with the required columns
     with open(map_samplesheet_filename, "w", newline="") as csvfile:
-        fieldnames = ["sample", "assembly", "user_proteins_gff", "virify_gff"]
+        fieldnames = [
+            "sample",
+            "assembly",
+            "proteins_gff",
+            "proteins_faa",
+            "virify_gff",
+        ]
         writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
         writer.writeheader()
 
@@ -166,15 +173,18 @@ def make_samplesheet_for_map(
                 / EMG_CONFIG.assembly_analysis_pipeline.qc_folder
                 / f"{assembly_accession}_filtered_contigs.fasta.gz"
             )
-            user_proteins_gff = (
+            cds_dir = (
                 asa_workspace
                 / assembly_accession
                 / EMG_CONFIG.assembly_analysis_pipeline.cds_folder
-                / f"{assembly_accession}_predicted_cds.gff.gz"
             )
+            proteins_gff = cds_dir / f"{assembly_accession}_predicted_cds.gff.gz"
+            proteins_faa = cds_dir / f"{assembly_accession}_predicted_cds.faa.gz"
 
-            # Validate mandatory files
-            if not assembly_fasta.exists() or not user_proteins_gff.exists():
+            # Validate mandatory files (MAP needs both proteins files, or none)
+            if not all(
+                path.exists() for path in (assembly_fasta, proteins_gff, proteins_faa)
+            ):
                 raise ValueError(
                     f"Mandatory ASA files missing for {assembly_accession}"
                 )
@@ -199,7 +209,8 @@ def make_samplesheet_for_map(
                 {
                     "sample": assembly_accession,
                     "assembly": str(assembly_fasta),
-                    "user_proteins_gff": str(user_proteins_gff),
+                    "proteins_gff": str(proteins_gff),
+                    "proteins_faa": str(proteins_faa),
                     "virify_gff": virify_gff_str,
                 }
             )

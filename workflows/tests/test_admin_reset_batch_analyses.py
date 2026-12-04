@@ -24,6 +24,7 @@ def batch_with_analyses(
             sample=raw_reads_mgnify_sample[i],
             ena_study=raw_reads_mgnify_study.ena_study,
             assembly=mgnify_assemblies[i],
+            pipeline_version=Analysis.PipelineVersions.v6_1,
         )
     batches = AssemblyAnalysisBatch.objects.get_or_create_batches_for_study(
         study=raw_reads_mgnify_study,

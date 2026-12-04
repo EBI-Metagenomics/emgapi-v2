@@ -1,0 +1,2 @@
+protein_id	contig_id	summary_string	vfdb_hit	vfdb_blastp_eval	pathofact2_tox_prob	pathofact2_vf_prob	cdd_annotation	amr_drug_class	amr_tool	amr_tool_ident	mge_type	bgc_type	bgc_tools	signalp
+ERZ101_1_1	ERZ101_1	vf,mge	VFG000001	1e-30	-	0.91	-	-	-	-	insertion_sequence	-	-	-

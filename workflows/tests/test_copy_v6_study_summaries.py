@@ -19,7 +19,7 @@ class TestCopyV6StudySummaries:
         [
             (AnalysisType.AMPLICON, "amplicon_v6"),
             (AnalysisType.RAWREADS, "rawreads_v6"),
-            (AnalysisType.ASSEMBLY, "asa_v6"),
+            (AnalysisType.ASSEMBLY, "asa_v6.1"),
         ],
     )
     @patch(
@@ -137,6 +137,33 @@ class TestCopyV6StudySummaries:
         ).write_text("data\n")
 
         copy_v6_study_summaries(study.accession, analysis_type=AnalysisType.AMPLICON)
+
+        source_path = mock_run_deployment.call_args.kwargs["parameters"]["source"]
+        assert source_path.rstrip("/") == str(pipeline_dir)
+
+    @patch(
+        "workflows.flows.analyse_study_tasks.shared.copy_v6_pipeline_results.run_deployment"
+    )
+    def test_uses_given_pipeline_version_subdir(
+        self, mock_run_deployment, prefect_harness, tmp_path
+    ):
+        """The out-of-production assembly import copies v6 summaries while the configured version is higher."""
+        mock_run_deployment.return_value = Mock(id="mock-flow-run-id")
+
+        ena_study = ENAStudy.objects.create(accession="PRJEB12347", title="Test Study")
+        study = Study.objects.create(
+            ena_study=ena_study,
+            title="Test Study",
+            results_dir=str(tmp_path / "results"),
+        )
+        study.inherit_accessions_from_related_ena_object("ena_study")
+
+        pipeline_dir = study.results_dir_path / "asa_v6"
+        pipeline_dir.mkdir(parents=True)
+
+        copy_v6_study_summaries(
+            study.accession, analysis_type=AnalysisType.ASSEMBLY, pipeline_version="v6"
+        )
 
         source_path = mock_run_deployment.call_args.kwargs["parameters"]["source"]
         assert source_path.rstrip("/") == str(pipeline_dir)

@@ -106,22 +106,14 @@ deployments:
   work_pool:
     name: slurm
 
-- name: import_virify_batch_deployment
+- name: import_pipeline_batch_deployment
   description: |-
-    Imports VIRify analysis results for a given batch.
+    Validate and import the results of one pipeline for the analyses of a batch that
+    finished this pipeline, then record the outcome of each analysis.
 
-    :param assembly_analyses_batch_id: The AssemblyAnalysisBatch to process
-  entrypoint: workflows/flows/analysis/assembly/flows/import_virify_batch.py:import_virify_batch
-  schedule: null
-  work_pool:
-    name: slurm
-
-- name: import_map_batch_deployment
-  description: |-
-    Imports MAP analysis results for a given batch.
-
-    :param assembly_analyses_batch_id: The AssemblyAnalysisBatch to process
-  entrypoint: workflows/flows/analysis/assembly/flows/import_map_batch.py:import_map_batch
+    :param batch_id: The AssemblyAnalysisBatch to process
+    :param pipeline: The pipeline (ASA, VIRify or MAP)
+  entrypoint: workflows/flows/analysis/assembly/flows/import_pipeline_batch.py:import_pipeline_batch
   schedule: null
   work_pool:
     name: slurm
@@ -131,6 +123,10 @@ deployments:
     Copy the results from an assembly batch to external storage and the NFS mirror.
 
     After copying the files it updates the external_results_dir and results_dir for the analyses.
+
+    Run it after the import flows. It copies the analyses that can be published, and their pipelines
+    with status COMPLETED. It does not validate the results (it only checks that the required
+    directories exist).
 
     :param assembly_analyses_batch_id: The ID of the assembly analysis batch to sync.
   entrypoint: workflows/flows/analysis/assembly/flows/sync_assembly_batch_results.py:copy_assembly_batch_results
