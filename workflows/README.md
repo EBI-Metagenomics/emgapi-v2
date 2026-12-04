@@ -66,6 +66,38 @@ This batching approach is experimental and may evolve as we learn more about opt
 
 For implementation details, see `workflows/models.py` (batch models) and `workflows/flows/analysis/assembly/` (batch flow orchestration).
 
+## Sentry failure reporting
+
+`django_db_flow` adds an `on_failure` hook alongside existing hooks. When
+`EMG_SENTRY_DSN` is configured in the flow process, it reports exceptions after
+that flow's retries are exhausted. Unhandled task exceptions, including failures
+from `run_cluster_job`, reach the enclosing flow's reporter. A failed subflow is
+also reported when its parent handles the exception and completes successfully.
+
+Events include the Prefect run URL (set `PREFECT_UI_URL`), flow/run/deployment IDs,
+attempt count, and allowlisted study/batch identifiers inherited from parent
+flows. Process failures include the PID and exit code, with grouping by flow and
+exit code. The worker's SLURM job ID is included when `SLURM_JOB_ID` is set.
+The configured EMG environment is sent to Sentry; set
+`SENTRY_RELEASE` to associate reports with a deployed code version.
+
+The Sentry `before_send` filter in Django settings suppresses automatic Prefect
+run-log events for these flows while preserving breadcrumbs. A successfully
+reported exception, or its explicit `__cause__`, is reported once within the
+same root run. Distinct failures in separate runs still produce events.
+Use `ExpectedFlowFailure` from `workflows.prefect_utils.sentry` for deliberate
+failed outcomes; Prefect cancellations do not trigger the failure hook. Existing
+successful QC outcomes require no changes. Full parameter dictionaries and frame
+locals are not attached, but exception messages (including process log tails) and existing
+log breadcrumbs remain, so normal logging/masking discipline still applies.
+
+This covers in-process runtime failures. Validation errors before execution,
+crashes and errors in existing hooks retain their ordinary logging behavior;
+dead workers still require external monitoring. A child that exhausts its own
+retries is reported even if a parent later retries successfully. Deduplication
+follows in-process exceptions and explicit causes, not independently reconstructed
+exceptions across workers. Flows using raw `prefect.flow` are not instrumented.
+
 ## Triggering flows from models
 A common pattern in production is likely to be triggering a workflow (a Prefect flow) when an object in the EMG
 database changes.
