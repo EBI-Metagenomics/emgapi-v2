@@ -67,7 +67,7 @@ def add_assembly_study_summaries_to_downloads(
 
     # Clear existing downloads that match the aliases of files we're about to add
     # This makes the task idempotent by removing only what will be re-added
-    file_aliases = {f"{pipeline_version}/{f.name}" for f in summary_files}
+    file_aliases = {str(Path(pipeline_version) / f.name) for f in summary_files}
     original_count = len(study.downloads)
     study.downloads = [
         dl for dl in study.downloads if dl.get("alias") not in file_aliases
@@ -111,7 +111,7 @@ def add_assembly_study_summaries_to_downloads(
             file_type=DownloadFileType.TSV,
             short_description=matched_type.short_description,
             long_description=matched_type.long_description,
-            alias=f"{pipeline_version}/{summary_file.name}",
+            alias=str(Path(pipeline_version) / summary_file.name),
         )
 
         study.add_download(download_file)
