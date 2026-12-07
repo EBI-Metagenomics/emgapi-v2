@@ -172,34 +172,37 @@ class TestAddAssemblyStudySummariesToDownloads:
         assert [d.download_group for d in study.downloads_as_objects] == [
             "study_summary.v6.assembly.taxonomy"
         ]
+        file_name = f"{study.first_accession}_taxonomy_study_summary.tsv"
+        assert [(d.path, d.alias) for d in study.downloads_as_objects] == [
+            (f"study-summaries/v6/{file_name}", f"v6/{file_name}")
+        ]
 
     @pytest.mark.parametrize(
-        "existing_pipeline_name, existing_pipeline_version, existing_sources, replaced",
+        "existing_folder, existing_group_prefix, existing_sources",
         [
-            # Amplicon summaries have other file names: they stay
-            ("amplicon", "v6", ["SILVA-SSU", "PR2"], False),
-            ("amplicon", "v6.1", ["SILVA-SSU", "PR2"], False),
-            ("amplicon", "v6.2", ["SILVA-SSU", "PR2"], False),
-            # Older ASA summaries have the same file names: the newer version replaces them
-            ("assembly", "v6", ["taxonomy", "ko"], True),
-            ("assembly", "v6.1", ["taxonomy", "ko"], True),
+            # Amplicon summaries are in the study-summaries root
+            ("", "study_summary.v6.amplicon", ["SILVA-SSU", "PR2"]),
+            ("", "study_summary.v6.1.amplicon", ["SILVA-SSU", "PR2"]),
+            ("", "study_summary.v6.2.amplicon", ["SILVA-SSU", "PR2"]),
+            # ASA v6 summaries in their version folder: same file names as v6.1
+            ("v6/", "study_summary.v6.assembly", ["taxonomy", "ko"]),
+            # ASA summaries published in the root before the version folders
+            ("", "study_summary.v6.assembly", ["taxonomy", "ko"]),
         ],
     )
     def test_adds_to_study_with_other_study_summaries(
         self,
         prefect_harness,
         tmp_path,
-        existing_pipeline_name,
-        existing_pipeline_version,
+        existing_folder,
+        existing_group_prefix,
         existing_sources,
-        replaced,
     ):
         """
         Test that ASA v6.1 summaries are added to a study that already has study summaries.
 
-        The study summaries of other pipeline types stay. One ASA version is published at a time
-        (see get_assembly_study_summaries_version_to_publish), so ASA v6.1 summaries replace the
-        ASA summaries of the same file name.
+        Each ASA version has its own folder (study-summaries/v6.1/), so the study summaries of
+        the other pipeline types and of the other ASA versions all stay.
         """
         ena_study = ENAStudy.objects.create(accession="PRJEB12345", title="Test Study")
         study = Study.objects.create(
@@ -207,16 +210,17 @@ class TestAddAssemblyStudySummariesToDownloads:
         )
         study.inherit_accessions_from_related_ena_object("ena_study")
 
-        existing_aliases = [
-            f"{study.first_accession}_{source}_study_summary.tsv"
-            for source in existing_sources
-        ]
-        for source, alias in zip(existing_sources, existing_aliases):
+        existing_downloads = {}
+        for source in existing_sources:
+            alias = (
+                f"{existing_folder}{study.first_accession}_{source}_study_summary.tsv"
+            )
+            existing_downloads[alias] = f"{existing_group_prefix}.{source}"
             study.add_download(
                 DownloadFile(
                     path=Path("study-summaries") / alias,
                     download_type=DownloadType.TAXONOMIC_ANALYSIS,
-                    download_group=f"study_summary.{existing_pipeline_version}.{existing_pipeline_name}.{source}",
+                    download_group=f"{existing_group_prefix}.{source}",
                     file_type=DownloadFileType.TSV,
                     short_description=f"Existing {source} summary",
                     long_description=f"Existing {source} summary",
@@ -226,7 +230,8 @@ class TestAddAssemblyStudySummariesToDownloads:
 
         summary_dir = tmp_path / "asa_v6.1"
         summary_dir.mkdir()
-        for source in ["taxonomy", "ko", "pfam"]:
+        new_sources = ["taxonomy", "ko", "pfam"]
+        for source in new_sources:
             (
                 summary_dir / f"{study.first_accession}_{source}_study_summary.tsv"
             ).write_text("data\n")
@@ -238,26 +243,15 @@ class TestAddAssemblyStudySummariesToDownloads:
         assert added_count == 3
         study.refresh_from_db()
         downloads_by_alias = {d.alias: d for d in study.downloads_as_objects}
-        # Each alias is present only once
-        assert len(downloads_by_alias) == len(study.downloads)
+        assert len(study.downloads) == len(existing_sources) + len(new_sources)
 
-        asa_groups = {
-            f"study_summary.v6.1.assembly.{source}"
-            for source in ["taxonomy", "ko", "pfam"]
-        }
-        assert asa_groups <= {d.download_group for d in downloads_by_alias.values()}
+        # The existing summaries are not changed
+        for alias, download_group in existing_downloads.items():
+            assert downloads_by_alias[alias].download_group == download_group
 
-        for source, alias in zip(existing_sources, existing_aliases):
-            if replaced:
-                assert (
-                    downloads_by_alias[alias].download_group
-                    == f"study_summary.v6.1.assembly.{source}"
-                )
-            else:
-                assert (
-                    downloads_by_alias[alias].download_group
-                    == f"study_summary.{existing_pipeline_version}.{existing_pipeline_name}.{source}"
-                )
-
-        expected_count = 3 if replaced else 3 + len(existing_sources)
-        assert len(study.downloads) == expected_count
+        # The v6.1 summaries are in their own folder
+        for source in new_sources:
+            file_name = f"{study.first_accession}_{source}_study_summary.tsv"
+            download = downloads_by_alias[f"v6.1/{file_name}"]
+            assert download.path == f"study-summaries/v6.1/{file_name}"
+            assert download.download_group == f"study_summary.v6.1.assembly.{source}"

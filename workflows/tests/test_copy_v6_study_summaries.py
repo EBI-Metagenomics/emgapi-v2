@@ -15,11 +15,12 @@ class TestCopyV6StudySummaries:
     """Test that study summaries are copied from the correct pipeline subdirectory."""
 
     @pytest.mark.parametrize(
-        "analysis_type,expected_subdir",
+        "analysis_type,expected_subdir,expected_target_suffix",
         [
-            (AnalysisType.AMPLICON, "amplicon_v6"),
-            (AnalysisType.RAWREADS, "rawreads_v6"),
-            (AnalysisType.ASSEMBLY, "asa_v6.1"),
+            # Each pipeline version has its own folder
+            (AnalysisType.AMPLICON, "amplicon_v6", "/study-summaries/v6/"),
+            (AnalysisType.RAWREADS, "rawreads_v6", "/study-summaries/v6/"),
+            (AnalysisType.ASSEMBLY, "asa_v6.1", "/study-summaries/v6.1/"),
         ],
     )
     @patch(
@@ -30,6 +31,7 @@ class TestCopyV6StudySummaries:
         mock_run_deployment,
         analysis_type,
         expected_subdir,
+        expected_target_suffix,
         prefect_harness,
         tmp_path,
     ):
@@ -72,11 +74,11 @@ class TestCopyV6StudySummaries:
             pipeline_dir
         ), f"Expected source to be {pipeline_dir} but got {source_path}"
 
-        # Verify the target path ends with /study-summaries/
+        # Check that the target is the folder for this pipeline version.
         target_path = parameters["target"]
         assert target_path.endswith(
-            "/study-summaries/"
-        ), f"Expected target to end with /study-summaries/ but got {target_path}"
+            expected_target_suffix
+        ), f"Expected target to end with {expected_target_suffix} but got {target_path}"
 
         assert call_kwargs["timeout"] == 14400
 
@@ -165,5 +167,6 @@ class TestCopyV6StudySummaries:
             study.accession, analysis_type=AnalysisType.ASSEMBLY, pipeline_version="v6"
         )
 
-        source_path = mock_run_deployment.call_args.kwargs["parameters"]["source"]
-        assert source_path.rstrip("/") == str(pipeline_dir)
+        parameters = mock_run_deployment.call_args.kwargs["parameters"]
+        assert parameters["source"].rstrip("/") == str(pipeline_dir)
+        assert parameters["target"].endswith("/study-summaries/v6/")

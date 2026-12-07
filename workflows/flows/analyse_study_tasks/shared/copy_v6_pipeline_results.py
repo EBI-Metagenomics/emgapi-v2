@@ -171,6 +171,10 @@ def copy_v6_study_summaries(
     for the given ``analysis_type``, e.g. ``{results_dir}/amplicon_v6.1/``.
     This matches the directory layout produced by :func:`merge_study_summaries`.
 
+    The destination is a folder for the pipeline version, e.g. ``{study}/study-summaries/v6/``
+    or ``{study}/study-summaries/v6.1/``, because each version makes files with the same names,
+    and all the versions are published.
+
     :param study_accession: The accession of the study to copy summaries for.
     :param analysis_type: Pipeline type whose summaries should be copied.
     :param timeout: Timeout in seconds for the move operation (default: 4 hours).
@@ -211,13 +215,14 @@ def copy_v6_study_summaries(
         else EMG_CONFIG.slurm.ftp_results_dir
     )
     destination = f"{destination_root}/{accession_prefix_separated_dir_path(study.first_accession, -3)}/study-summaries/"
+    target = f"{destination}{pipeline_version}/"
 
     flowrun = run_deployment(
         name="move-data/move_data_deployment",
         parameters={
             "move_command": command,
             "source": source,
-            "target": destination,
+            "target": target,
             "make_target": True,
         },
         job_variables={

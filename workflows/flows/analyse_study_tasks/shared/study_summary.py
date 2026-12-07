@@ -280,13 +280,16 @@ def add_study_summaries_to_downloads(
         try:
             study.add_download(
                 DownloadFile(
-                    path=Path("study-summaries") / summary_file.name,
+                    # Each pipeline version has its own folder, e.g. study-summaries/v6/
+                    path=Path("study-summaries")
+                    / pipeline_config.pipeline_version
+                    / summary_file.name,
                     download_type=DownloadType.TAXONOMIC_ANALYSIS,
                     download_group=f"study_summary.{pipeline_config.pipeline_version}.{pipeline_config.pipeline_name}",
                     file_type=DownloadFileType.TSV,
                     short_description=f"Summary of {db_or_region} taxonomies",
                     long_description=f"Summary of {db_or_region} taxonomic assignments, across all runs in the study",
-                    alias=summary_file.name,
+                    alias=f"{pipeline_config.pipeline_version}/{summary_file.name}",
                 )
             )
         except FileExistsError:
@@ -346,36 +349,6 @@ def _get_download_file(
             long_description=f"Summary of {analysis_source} functional assignment {analysis_layer}, across all runs in the study.",
             alias=summary_file.name,
         )
-
-
-def get_assembly_study_summaries_version_to_publish(
-    study: Study, pipeline_versions: List[str]
-) -> Union[str, None]:
-    """
-    Get the newest pipeline version that has study-level summaries in ``asa_{pipeline_version}``.
-
-    The summaries of all versions have the same file names in study-summaries/,
-    so only one version is published: the newest one with summaries.
-    A version without summaries (e.g. all its ASA analyses failed) is skipped.
-
-    :param study: The Study
-    :param pipeline_versions: Candidate MGnify pipeline versions, e.g. ["v6", "v6.1"]
-    :return: The version to publish, or None if no version has summaries
-    """
-    pipeline_config = PIPELINE_CONFIGS[AnalysisType.ASSEMBLY]
-    study.set_results_dir_default()
-    for pipeline_version in sorted(
-        (normalise_mgnify_pipeline_version(version) for version in pipeline_versions),
-        key=lambda version: [int(part) for part in version[1:].split(".")],
-        reverse=True,
-    ):
-        study_dir = (
-            study.results_dir_path
-            / f"{pipeline_config.pipeline_name}_{pipeline_version}"
-        )
-        if any(study_dir.glob(f"{study.first_accession}*{STUDY_SUMMARY_TSV}")):
-            return pipeline_version
-    return None
 
 
 @flow()

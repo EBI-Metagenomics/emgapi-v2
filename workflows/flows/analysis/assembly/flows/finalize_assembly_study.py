@@ -11,7 +11,6 @@ from workflows.flows.analyse_study_tasks.shared.copy_v6_pipeline_results import 
     copy_v6_study_summaries,
 )
 from workflows.flows.analyse_study_tasks.shared.study_summary import (
-    get_assembly_study_summaries_version_to_publish,
     merge_assembly_study_summaries,
 )
 from workflows.flows.analysis import AnalysisType
@@ -25,46 +24,40 @@ def merge_and_publish_study_summaries(
     mgnify_study: analyses.models.Study, pipeline_versions: list[str]
 ):
     """
-    Merge the study summaries of each pipeline version, then publish the newest version.
+    Merge and publish the study summaries of each pipeline version.
 
-    Each version is merged in its own directory (asa_v6, asa_v6.1, ...).
-    The summaries of all versions have the same file names in study-summaries/,
-    so only the newest version with summaries (also from earlier finalizations) is published.
+    Each version is merged in its own directory (asa_v6, asa_v6.1, ...) and published in its own
+    folder (study-summaries/v6, study-summaries/v6.1, ...), so all the versions are kept.
+    A version without summaries (e.g. all its ASA analyses failed) is not published.
 
     :param mgnify_study: The study
     :param pipeline_versions: Normalised versions of the batch analyses, oldest first, e.g. ["v6", "v6.1"]
     """
     logger = get_run_logger()
 
-    logger.info(f"Merging the study summaries of pipeline versions {pipeline_versions}")
     for pipeline_version in pipeline_versions:
+        logger.info(
+            f"Merging the study summaries of pipeline version {pipeline_version}"
+        )
         merge_assembly_study_summaries(
             mgnify_study.accession,
             cleanup_partials=True,
             pipeline_version=pipeline_version,
         )
 
-    mgnify_study.refresh_from_db()
-    published_pipeline_version = get_assembly_study_summaries_version_to_publish(
-        mgnify_study, pipeline_versions
-    )
-    if published_pipeline_version is None:
-        logger.warning(
-            f"No study summaries for pipeline versions {pipeline_versions}. Skipping publication."
+        added_count = add_assembly_study_summaries_to_downloads(
+            mgnify_study.accession, pipeline_version=pipeline_version
         )
-        return
-
-    logger.info(
-        f"Publishing the study summaries of pipeline version {published_pipeline_version}"
-    )
-    add_assembly_study_summaries_to_downloads(
-        mgnify_study.accession, pipeline_version=published_pipeline_version
-    )
-    copy_v6_study_summaries(
-        mgnify_study.accession,
-        analysis_type=AnalysisType.ASSEMBLY,
-        pipeline_version=published_pipeline_version,
-    )
+        if not added_count:
+            logger.warning(
+                f"No study summaries for pipeline version {pipeline_version}. Skipping publication."
+            )
+            continue
+        copy_v6_study_summaries(
+            mgnify_study.accession,
+            analysis_type=AnalysisType.ASSEMBLY,
+            pipeline_version=pipeline_version,
+        )
 
 
 @flow(

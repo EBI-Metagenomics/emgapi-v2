@@ -23,8 +23,13 @@ def add_assembly_study_summaries_to_downloads(
     """
     Add assembly study summary files to a study's download list.
 
+    Each pipeline version has its own folder (e.g. ``study-summaries/v6/``,
+    ``study-summaries/v6.1/``), so the summaries of different versions are all kept.
+    The alias is the path in that folder (e.g. ``v6.1/PRJEB1_taxonomy_study_summary.tsv``),
+    because the file names are the same in each version.
+
     This task is idempotent - it will clear any existing study_summary downloads
-    before adding new ones, ensuring it can be safely re-run.
+    of this version before adding new ones, ensuring it can be safely re-run.
 
     :param mgnify_study_accession: The study accession (e.g., MGYS00000001)
     :param pipeline_version: MGnify pipeline version of the summaries, e.g. "v6" or "v6.1".
@@ -62,7 +67,7 @@ def add_assembly_study_summaries_to_downloads(
 
     # Clear existing downloads that match the aliases of files we're about to add
     # This makes the task idempotent by removing only what will be re-added
-    file_aliases = {f.name for f in summary_files}
+    file_aliases = {f"{pipeline_version}/{f.name}" for f in summary_files}
     original_count = len(study.downloads)
     study.downloads = [
         dl for dl in study.downloads if dl.get("alias") not in file_aliases
@@ -96,7 +101,7 @@ def add_assembly_study_summaries_to_downloads(
         is_taxonomy = matched_type.source == "taxonomy"
 
         download_file = DownloadFile(
-            path=Path("study-summaries") / summary_file.name,
+            path=Path("study-summaries") / pipeline_version / summary_file.name,
             download_type=(
                 DownloadType.TAXONOMIC_ANALYSIS
                 if is_taxonomy
@@ -106,7 +111,7 @@ def add_assembly_study_summaries_to_downloads(
             file_type=DownloadFileType.TSV,
             short_description=matched_type.short_description,
             long_description=matched_type.long_description,
-            alias=summary_file.name,
+            alias=f"{pipeline_version}/{summary_file.name}",
         )
 
         study.add_download(download_file)

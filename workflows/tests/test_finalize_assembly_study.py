@@ -22,12 +22,7 @@ from workflows.models import AssemblyAnalysisBatch
 @patch(
     "workflows.flows.analysis.assembly.flows.finalize_assembly_study.copy_v6_study_summaries"
 )
-@patch(
-    "workflows.flows.analysis.assembly.flows.finalize_assembly_study.get_assembly_study_summaries_version_to_publish",
-    return_value="v6.1",
-)
 def test_finalize_assembly_study_all_complete(
-    mock_version_to_publish,
     mock_copy,
     mock_add,
     mock_merge,
@@ -351,8 +346,8 @@ def test_finalize_assembly_study_merges_each_batch_version(
 ):
     """
     A study with a v6 batch (from before the v6.1 upgrade) and a v6.1 batch:
-    each version is merged in its own directory, and the newest version with summaries is published.
-    Here all the v6.1 ASA analyses failed, so only v6 has summaries.
+    each version is merged and published in its own directory.
+    Here all the v6.1 ASA analyses failed, so only v6 has summaries to publish.
     """
     mock_flow_run = MagicMock()
     mock_flow_run.is_running.return_value = False
@@ -381,13 +376,21 @@ def test_finalize_assembly_study_merges_each_batch_version(
         batch = AssemblyAnalysisBatch.objects.create(study=study)
         batch.analyses.add(analysis)
 
+    # No v6.1 summaries, so no download is added for v6.1
+    mock_add.side_effect = lambda accession, pipeline_version: (
+        1 if pipeline_version == "v6" else 0
+    )
+
     finalize_assembly_study(study.accession)
 
     assert [c.kwargs["pipeline_version"] for c in mock_merge.call_args_list] == [
         "v6",
         "v6.1",
     ]
-    mock_add.assert_called_once_with(study.accession, pipeline_version="v6")
+    assert [c.kwargs["pipeline_version"] for c in mock_add.call_args_list] == [
+        "v6",
+        "v6.1",
+    ]
     mock_copy.assert_called_once_with(
         study.accession,
         analysis_type=AnalysisType.ASSEMBLY,

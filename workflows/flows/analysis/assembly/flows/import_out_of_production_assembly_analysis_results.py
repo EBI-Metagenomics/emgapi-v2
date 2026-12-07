@@ -21,9 +21,6 @@ from workflows.ena_utils.webin_owner_utils import validate_and_set_webin_owner
 from workflows.flows.analyse_study_tasks.shared.copy_v6_pipeline_results import (
     copy_v6_study_summaries,
 )
-from workflows.flows.analyse_study_tasks.shared.study_summary import (
-    get_assembly_study_summaries_version_to_publish,
-)
 from workflows.flows.analysis import AnalysisType
 from workflows.flows.analysis.assembly.tasks.add_assembly_study_summaries_to_downloads import (
     add_assembly_study_summaries_to_downloads,
@@ -300,24 +297,21 @@ def import_out_of_production_assembly_analysis_results(
         / f"{pipeline_config.pipeline_name}_{summaries_pipeline_version}",
     )
 
-    # Same publication rule as the study finalization: the newest version with summaries
-    published_pipeline_version = get_assembly_study_summaries_version_to_publish(
-        mgnify_study, [summaries_pipeline_version]
+    # Each version is published in its own folder (study-summaries/{version}/)
+    added_count = add_assembly_study_summaries_to_downloads(
+        mgnify_study.accession, pipeline_version=summaries_pipeline_version
     )
-    if published_pipeline_version is None:
+    if not added_count:
         logger.warning("No study summaries were made. Skipping publication.")
     else:
-        add_assembly_study_summaries_to_downloads(
-            mgnify_study.accession, pipeline_version=published_pipeline_version
-        )
         logger.info("Added study summaries to downloads")
 
         copy_v6_study_summaries(
             mgnify_study.accession,
             analysis_type=AnalysisType.ASSEMBLY,
-            pipeline_version=published_pipeline_version,
+            pipeline_version=summaries_pipeline_version,
         )
-        logger.info(f"Copied {published_pipeline_version} study summaries")
+        logger.info(f"Copied {summaries_pipeline_version} study summaries")
 
     # =========================================================================
     # STEP 8: Copy results files to production locations

@@ -69,8 +69,9 @@ def _parse_version(
 
 def normalise_mgnify_pipeline_version(pipeline_version: str) -> str:
     """
-    Normalise an MGnify pipeline version string, dropping a ".0" minor version.
-    E.g. "V6.0" -> "v6", "v6.1" -> "v6.1".
+    Normalise an MGnify pipeline version string: lower-case "v" prefix, no ".0" minor version.
+    E.g. "V6.0" -> "v6", "6.0" -> "v6", "v6.1" -> "v6.1", "v6.1.0" -> "v6.1".
+    A ".0" patch version is accepted and dropped; any other patch version raises ValueError.
     """
     try:
         version = _parse_version(pipeline_version, optional_minor_and_patch=True)

@@ -740,7 +740,12 @@ def test_prefect_analyse_assembly_flow(
     ]
     assert len(taxonomy_downloads) == 1
     assert taxonomy_downloads[0].download_type == DownloadType.TAXONOMIC_ANALYSIS
-    assert "taxonomy_study_summary.tsv" in taxonomy_downloads[0].alias
+    assert taxonomy_downloads[0].alias == (
+        f"v6.1/{study.first_accession}_taxonomy_study_summary.tsv"
+    )
+    assert taxonomy_downloads[0].path == (
+        f"study-summaries/v6.1/{study.first_accession}_taxonomy_study_summary.tsv"
+    )
 
     # Verify functional summaries are in downloads with a correct type
     functional_sources = [

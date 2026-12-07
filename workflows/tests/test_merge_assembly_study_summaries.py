@@ -3,7 +3,6 @@ import pytest
 from analyses.models import Study
 from ena.models import Study as ENAStudy
 from workflows.flows.analyse_study_tasks.shared.study_summary import (
-    get_assembly_study_summaries_version_to_publish,
     merge_assembly_study_summaries,
 )
 
@@ -52,35 +51,3 @@ def test_merge_without_partials_keeps_merged_summaries(
         == []
     )
     assert merged.read_text() == "data\n"
-
-
-@pytest.mark.django_db
-def test_version_to_publish_is_the_newest_with_summaries(
-    study_with_results_dir, tmp_path
-):
-    accession = study_with_results_dir.first_accession
-    assert (
-        get_assembly_study_summaries_version_to_publish(
-            study_with_results_dir, ["v6", "v6.1"]
-        )
-        is None
-    )
-
-    (tmp_path / "asa_v6").mkdir()
-    (tmp_path / "asa_v6" / f"{accession}_ko_study_summary.tsv").write_text("data\n")
-    # v6.1 has a directory, but no summaries (e.g. all its ASA analyses failed)
-    (tmp_path / "asa_v6.1" / "summaries").mkdir(parents=True)
-    assert (
-        get_assembly_study_summaries_version_to_publish(
-            study_with_results_dir, ["v6", "v6.1"]
-        )
-        == "v6"
-    )
-
-    (tmp_path / "asa_v6.1" / f"{accession}_ko_study_summary.tsv").write_text("data\n")
-    assert (
-        get_assembly_study_summaries_version_to_publish(
-            study_with_results_dir, ["v6.1", "v6"]
-        )
-        == "v6.1"
-    )
