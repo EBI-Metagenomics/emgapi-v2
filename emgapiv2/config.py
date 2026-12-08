@@ -337,6 +337,7 @@ class ENAConfig(BaseModel):
         ENAPortalDataPortal.METAGENOME,
         ENAPortalDataPortal.ENA,
     ]
+    portal_search_api_read_timeout_seconds: float = 15
     portal_search_api_max_retries: int = 4
     portal_search_api_retry_delay_seconds: int = 15
     portal_max_readruns_to_fetch: int = 10000
