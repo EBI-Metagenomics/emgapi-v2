@@ -122,6 +122,12 @@ def test_biome_lineage_path_generator():
         Biome.lineage_to_path("root:Host-associated:Human:Digestive system (bowel)")
         == "root.host_associated.human.digestive_system_bowel"
     )
+    assert (
+        Biome.lineage_to_path(
+            "root:Environmental:Aquatic:Thermal springs:Hot (42-90C):Acidic"
+        )
+        == "root.environmental.aquatic.thermal_springs.hot_42_90c.acidic"
+    )
 
 
 @pytest.mark.django_db(transaction=True)

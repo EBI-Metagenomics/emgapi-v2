@@ -96,7 +96,8 @@ class Biome(TreeModel):
             .replace("__", "_")
             .strip("_.")
         )
-        return re.sub(r"[^a-zA-Z0-9._]", "", underscore_punctuated)
+        path = re.sub(r"[^a-zA-Z0-9._]", "", underscore_punctuated)
+        return ".".join(label.strip("_") for label in path.split("."))
 
 
 class StudyManager(ENADerivedManager):
