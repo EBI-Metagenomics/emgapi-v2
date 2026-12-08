@@ -47,16 +47,24 @@ def disable_assembly_pipeline_retries(monkeypatch):
     runner = importlib.import_module(
         "workflows.flows.analysis.assembly.flows.run_assembly_analysis_pipeline_batch"
     )
-    importer = importlib.import_module(
+    asa_importer = importlib.import_module(
         "workflows.flows.analysis.assembly.flows.import_asa_batch"
+    )
+    pipeline_importer = importlib.import_module(
+        "workflows.flows.analysis.assembly.flows.import_pipeline_batch"
     )
     monkeypatch.setattr(
         runner, "import_asa_batch", runner.import_asa_batch.with_options(retries=0)
     )
     monkeypatch.setattr(
-        importer,
+        asa_importer,
+        "import_pipeline_batch",
+        asa_importer.import_pipeline_batch.with_options(retries=0),
+    )
+    monkeypatch.setattr(
+        pipeline_importer,
         "process_import_results",
-        importer.process_import_results.with_options(retries=0),
+        pipeline_importer.process_import_results.with_options(retries=0),
     )
     monkeypatch.setattr(
         "workflows.tests.test_analysis_assembly_study_flow.run_assembly_batch",
@@ -302,7 +310,7 @@ def setup_map_batch_fixtures(map_workspace: Path, scenario: AssemblyTestScenario
     Helper to copy MAP test fixtures into the batch workspace.
     This mimics what the actual MAP pipeline would produce.
 
-    MAP structure: {map_workspace}/{assembly_accession}/gff/mobilome_prokka.gff
+    MAP structure: {map_workspace}/{assembly_accession}/gff/{assembly_accession}_mobilome.gff.gz
 
     :param map_workspace: The MAP workspace path where results should be created
     :param scenario: Test scenario with study and assembly details
@@ -314,19 +322,19 @@ def setup_map_batch_fixtures(map_workspace: Path, scenario: AssemblyTestScenario
     gff_dir.mkdir(parents=True, exist_ok=True)
 
     # Create a placeholder GFF file to satisfy schema validation
-    # MAP expects a {identifier}_user_mobilome_full.gff.gz file in the gff subdirectory
-    placeholder_gff = (
-        gff_dir / f"{scenario.assembly_accession_success}_user_mobilome_full.gff.gz"
-    )
+    # MAP expects a {identifier}_mobilome.gff.gz file in the gff subdirectory
+    placeholder_gff = gff_dir / f"{scenario.assembly_accession_success}_mobilome.gff.gz"
     if not placeholder_gff.exists():
         with gzip.open(placeholder_gff, "wt") as f:
             f.write("##gff-version 3\n# Placeholder MAP output\n")
         print(f"Created placeholder MAP GFF at {placeholder_gff}")
-    gzi = placeholder_gff.with_suffix(".gz.gzi")
-    gzi.touch(exist_ok=True)
+    placeholder_gff.with_suffix(".gz.gzi").touch(exist_ok=True)
+    placeholder_gff.with_suffix(".gz.csi").touch(exist_ok=True)
 
-    csi = placeholder_gff.with_suffix(".gz.csi")
-    csi.touch(exist_ok=True)
+    # MAP always writes the QC reports in the results directory of the assembly
+    prefix = assembly_dir / scenario.assembly_accession_success
+    Path(f"{prefix}_discarded_mge.txt").touch(exist_ok=True)
+    Path(f"{prefix}_overlap_report.txt").write_text("contig\tcoord_1\tcoord_2\n")
 
     print(f"Set up MAP fixtures in batch workspace: {map_workspace}")
 
@@ -578,6 +586,10 @@ def test_prefect_analyse_assembly_flow(
     assert (
         study.analyses.filter(status__analysis_annotations_imported=True).count() == 1
     )
+    # New analyses get the configured pipeline version
+    assert set(study.analyses.values_list("pipeline_version", flat=True)) == {
+        Analysis.PipelineVersions.v6_1
+    }
 
     # Will run all the import bits required to "close" the study
     finalize_assembly_study(study_accession=study.accession)
@@ -667,7 +679,7 @@ def test_prefect_analyse_assembly_flow(
         map_workspace
         / assembly_test_scenario.assembly_accession_success
         / EMG_CONFIG.map_pipeline.final_gff_folder
-        / f"{assembly_test_scenario.assembly_accession_success}_user_mobilome_full.gff.gz"
+        / f"{assembly_test_scenario.assembly_accession_success}_mobilome.gff.gz"
     )
     assert map_gff.exists()
     # Verify batch-analysis relation reflects all three pipelines
@@ -722,11 +734,16 @@ def test_prefect_analyse_assembly_flow(
     taxonomy_downloads = [
         d
         for d in study.downloads_as_objects
-        if d.download_group == "study_summary.v6.assembly.taxonomy"
+        if d.download_group == "study_summary.v6.1.assembly.taxonomy"
     ]
     assert len(taxonomy_downloads) == 1
     assert taxonomy_downloads[0].download_type == DownloadType.TAXONOMIC_ANALYSIS
-    assert "taxonomy_study_summary.tsv" in taxonomy_downloads[0].alias
+    assert taxonomy_downloads[0].alias == (
+        f"v6.1/{study.first_accession}_taxonomy_study_summary.tsv"
+    )
+    assert taxonomy_downloads[0].path == (
+        f"study-summaries/v6.1/{study.first_accession}_taxonomy_study_summary.tsv"
+    )
 
     # Verify functional summaries are in downloads with a correct type
     functional_sources = [
@@ -742,7 +759,7 @@ def test_prefect_analyse_assembly_flow(
         functional_downloads = [
             d
             for d in study.downloads_as_objects
-            if d.download_group == f"study_summary.v6.assembly.{source}"
+            if d.download_group == f"study_summary.v6.1.assembly.{source}"
         ]
         assert len(functional_downloads) == 1, f"Missing {source} summary"
         assert functional_downloads[0].download_type == DownloadType.FUNCTIONAL_ANALYSIS
@@ -756,7 +773,7 @@ def test_prefect_analyse_assembly_flow(
     study_summary_downloads = [
         d
         for d in study.downloads_as_objects
-        if d.download_group.startswith("study_summary.v6.assembly")
+        if d.download_group.startswith("study_summary.v6.1.assembly")
     ]
     assert len(study_summary_downloads) == 8
 
@@ -934,7 +951,7 @@ def test_prefect_analyse_assembly_flow_missing_directory(
     assert analysis.status[analysis.AnalysisStates.ANALYSIS_QC_FAILED]
     assert (
         "ASA Validation error: Pipeline validation failed for Assembly with 6 error"
-        in analysis.status[f"{analysis.AnalysisStates.ANALYSIS_QC_FAILED}__reason"]
+        in analysis.status[f"{analysis.AnalysisStates.ANALYSIS_QC_FAILED}_reason"]
     )
 
     # Verify batch progressed to READY (even though analysis failed QC)
@@ -1114,7 +1131,7 @@ def test_prefect_analyse_assembly_flow_invalid_schema(
     assert analysis.status[analysis.AnalysisStates.ANALYSIS_QC_FAILED]
     assert (
         "XIPR027417"
-        in analysis.status[f"{analysis.AnalysisStates.ANALYSIS_QC_FAILED}__reason"]
+        in analysis.status[f"{analysis.AnalysisStates.ANALYSIS_QC_FAILED}_reason"]
     )
 
     # Verify batch progressed to READY (even though analysis failed QC)

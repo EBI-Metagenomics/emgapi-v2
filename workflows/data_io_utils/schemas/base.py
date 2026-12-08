@@ -19,7 +19,10 @@ from workflows.data_io_utils.file_rules.base_rules import (
     GlobRule,
 )
 from workflows.data_io_utils.file_rules.common_rules import (
+    DirectoryExistsRule,
     FileExistsRule,
+    FileIfExistsIsNotEmptyRule,
+    FileIsNotEmptyRule,
 )
 from workflows.data_io_utils.file_rules.nodes import Directory, File
 
@@ -76,6 +79,26 @@ class PipelineFileSchema(BaseModel):
         description="List of index file types (e.g. a .gzi) that should exist for this file",
     )
 
+    @classmethod
+    def required(cls, **kwargs) -> "PipelineFileSchema":
+        """
+        A file that must exist and must not be empty.
+
+        :param kwargs: The other fields of the schema
+        :return: The file schema
+        """
+        return cls(validation_rules=[FileExistsRule, FileIsNotEmptyRule], **kwargs)
+
+    @classmethod
+    def optional(cls, **kwargs) -> "PipelineFileSchema":
+        """
+        A file that can be absent. If it exists, it must not be empty.
+
+        :param kwargs: The other fields of the schema
+        :return: The file schema
+        """
+        return cls(validation_rules=[FileIfExistsIsNotEmptyRule], **kwargs)
+
     def get_filename(self, identifier: str) -> str:
         """
         Get the actual filename for a given identifier.
@@ -85,7 +108,7 @@ class PipelineFileSchema(BaseModel):
         """
         return self.filename_template.format(identifier=identifier)
 
-    def validate_file(self, path: Path) -> tuple[bool, list[str]]:
+    def validate_file(self, path: Path) -> list[str]:
         """
         Validate this file using its validation rules, content validator, and expected index files.
 
@@ -94,7 +117,7 @@ class PipelineFileSchema(BaseModel):
         - FileIfExistsIsNotEmptyRule = optional file
 
         :param path: Path to the file to validate
-        :return: Tuple of (success, list of error messages)
+        :return: The error messages. Empty when the file is valid.
         """
         errors = []
 
@@ -129,7 +152,7 @@ class PipelineFileSchema(BaseModel):
                         f"File {path.name}: Missing index file {index_file.path}"
                     )
 
-        return len(errors) == 0, errors
+        return errors
 
     def _validate_content(self, path: Path) -> None:
         """
@@ -209,6 +232,21 @@ class PipelineDirectorySchema(BaseModel):
     glob_rules: List[GlobRule] = Field(
         default_factory=list, description="Glob validation rules"
     )
+    # TODO: build the copy list from the schema instead of writing it twice.
+    #  The schema already lists the files to publish (filename_template + index_files),
+    #  so the copy could include exactly those files (e.g. with rsync --files-from) and
+    #  this field could go. Check first which directories also publish files that are
+    #  not in the schema (e.g. the taxonomy/ Krona files, which only a GlobRule checks):
+    #  they need the extension filter or an explicit entry in the schema.
+    copy_include_patterns: List[str] = Field(
+        default_factory=list,
+        description=(
+            "rsync include patterns, relative to this directory, of the files to copy when the "
+            "directory is copied to its external folder. Empty: copy all the files of the allowed "
+            "types. Use it when the directory also has files that must not be published."
+        ),
+        examples=[["/*_detection_evidence.tsv", "/gff/**"]],
+    )
 
     def validate_directory(
         self, base_path: Path, identifier: str
@@ -218,6 +256,7 @@ class PipelineDirectorySchema(BaseModel):
 
         Directory existence is determined by validation rules:
         - DirectoryExistsRule in validation_rules = required directory
+        - otherwise optional: an absent optional directory is valid, and is not in the result
 
         :param base_path: Base path containing the pipeline results
         :param identifier: Pipeline run identifier
@@ -225,6 +264,11 @@ class PipelineDirectorySchema(BaseModel):
         """
         dir_path = base_path / self.folder_name
         errors = []
+
+        # E.g. rnas/ when a pipeline finds no RNAs.
+        # An absent optional directory is valid, and is not in the validated tree.
+        if DirectoryExistsRule not in self.validation_rules and not dir_path.exists():
+            return None, errors
 
         # Prepare files for validation - create File objects
         files_to_validate = []
@@ -261,10 +305,8 @@ class PipelineDirectorySchema(BaseModel):
         # Validate file contents using schema validators - collect all errors
         for file_schema in self.files:
             file_path = dir_path / file_schema.get_filename(identifier)
-            success, file_errors = file_schema.validate_file(file_path)
-            if not success:
-                for error in file_errors:
-                    errors.append(f"Directory {self.folder_name}: {error}")
+            for error in file_schema.validate_file(file_path):
+                errors.append(f"Directory {self.folder_name}: {error}")
 
         # Validate subdirectories recursively - collect all errors
         if validated_dir:
@@ -296,6 +338,23 @@ class PipelineResultSchema(BaseModel):
 
     def __str__(self):
         return self.__class__.__name__
+
+    def has_results(self, base_path: Path, identifier: str) -> bool:
+        """
+        Tell if the pipeline run made results for one identifier.
+
+        Override this in a schema whose pipeline can finish without results (for example VIRify
+        when it finds no viral sequence). The import calls it before :meth:`validate_results`:
+        if it returns ``False``, the import records ``NO_RESULTS`` and does not validate.
+
+        It does not check the files. :meth:`validate_results` does that.
+        Default: ``True``, so the results are always validated.
+
+        :param base_path: The pipeline workspace, with one folder for each identifier.
+        :param identifier: The pipeline run identifier, e.g. the assembly accession.
+        :return: ``False`` if the run made no results for this identifier.
+        """
+        return True
 
     def validate_results(self, base_path: Path, identifier: str) -> Directory:
         """

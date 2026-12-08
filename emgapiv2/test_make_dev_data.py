@@ -187,19 +187,14 @@ def assembly_analysis_with_downloads(mock_run_deployment, mgnify_assemblies_comp
     analysis.save()
 
     importer = AssemblyResultImporter(analysis)
-    schema = AssemblyResultSchema()
-    importer.import_results(
-        schema=schema,
-        base_path=Path(analysis.results_dir).parent,
-        validate_first=True,
-    )
-
-    schema = MapResultSchema()
-    importer.import_results(
-        schema=schema,
-        base_path=Path(analysis.results_dir).parent / "map",
-        validate_first=True,
-    )
+    identifier = analysis.assembly.first_accession
+    # The importer does not validate: validate first, as the import flows do
+    for schema, base_path in (
+        (AssemblyResultSchema(), Path(analysis.results_dir).parent),
+        (MapResultSchema(), Path(analysis.results_dir).parent / "map"),
+    ):
+        schema.validate_results(base_path, identifier)
+        importer.import_results(schema=schema, base_path=base_path)
     analysis.mark_status(analysis.AnalysisStates.ANALYSIS_ANNOTATIONS_IMPORTED)
 
 

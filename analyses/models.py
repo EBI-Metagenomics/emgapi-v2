@@ -963,6 +963,7 @@ class Analysis(
 
     # ASA
     CODING_SEQUENCES = "coding_sequences"
+    RNAS = "rnas"
     FUNCTIONAL_ANNOTATION = "functional_annotation"
     PATHWAYS_AND_SYSTEMS = "pathways_and_systems"
     ANNOTATION_SUMMARY = "annotation_summary"
@@ -979,6 +980,7 @@ class Analysis(
         TAXONOMIES,
         ANNOTATION_SUMMARY,
         CODING_SEQUENCES,
+        RNAS,
         FUNCTIONAL_ANNOTATION,
         PATHWAYS_AND_SYSTEMS,
     ]

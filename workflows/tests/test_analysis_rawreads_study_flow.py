@@ -771,6 +771,10 @@ def test_prefect_analyse_rawreads_flow(
     study.refresh_from_db()
     assert len(study.downloads_as_objects) == 6
     assert study.features.has_v6_analyses
+    # Each pipeline version has its own study summaries folder
+    for download in study.downloads_as_objects:
+        assert download.path == f"study-summaries/v6/{Path(download.path).name}"
+        assert download.alias == f"v6/{Path(download.path).name}"
 
     # simulate copy_v6_pipeline_results and copy_v6_summaries
     study.external_results_dir = (

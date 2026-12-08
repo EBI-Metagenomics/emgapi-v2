@@ -11,5 +11,6 @@ STATUS_LABELS = {
     AssemblyAnalysisPipelineStatus.PENDING: "info",
     AssemblyAnalysisPipelineStatus.RUNNING: "warning",
     AssemblyAnalysisPipelineStatus.COMPLETED: "success",
+    AssemblyAnalysisPipelineStatus.NO_RESULTS: "info",
     AssemblyAnalysisPipelineStatus.FAILED: "danger",
 }
