@@ -1,8 +1,9 @@
 import json
+from typing import Any
 from uuid import UUID
 
 from django.conf import settings
-from django.http import Http404
+from django.http import Http404, HttpRequest
 from django_tasks.exceptions import TaskResultDoesNotExist, TaskResultMismatch
 from ninja import Schema
 from ninja.errors import HttpError
@@ -34,20 +35,32 @@ class GenomeFragmentSearchOut(Schema):
     data: GenomeSearchData
 
 
-def _parse_request(request) -> SearchQuery:
+def _parse_form_request(request: HttpRequest) -> dict[str, Any]:
+    """Read form fields and an optional sequence file.
+
+    :param request: The form request.
+    :return: The search fields.
+    :raises HttpError: The upload exceeds the size limit or conflicts with text.
+    """
+    data = request.POST.dict()
+    if "catalogues_filter" in request.POST:
+        data["catalogues_filter"] = request.POST.getlist("catalogues_filter")
+    upload = request.FILES.get("sequence_file")
+    if not upload:
+        return data
+    if upload.size > 100_000:
+        raise HttpError(413, "Sequence file exceeds 100 KB")
+    if data.get("sequence") or data.get("seq"):
+        raise HttpError(400, "Provide sequence text or a file, not both")
+    data["sequence"] = upload.read(100_001).decode("utf-8")
+    return data
+
+
+def _parse_request(request: HttpRequest) -> SearchQuery:
     try:
         content_type = request.headers.get("content-type", "").split(";", 1)[0].lower()
         if content_type in ("multipart/form-data", "application/x-www-form-urlencoded"):
-            data = request.POST.dict()
-            if "catalogues_filter" in request.POST:
-                data["catalogues_filter"] = request.POST.getlist("catalogues_filter")
-            upload = request.FILES.get("sequence_file")
-            if upload:
-                if upload.size > 100_000:
-                    raise HttpError(413, "Sequence file exceeds 100 KB")
-                if data.get("sequence") or data.get("seq"):
-                    raise HttpError(400, "Provide sequence text or a file, not both")
-                data["sequence"] = upload.read(100_001).decode("utf-8")
+            data = _parse_form_request(request)
         else:
             data = json.loads(request.body or b"{}")
         if isinstance(data, dict) and "seq" in data:
@@ -94,7 +107,7 @@ def _annotate_results(results, selected_catalogues):
     ]
 
 
-@api_controller("genomes/gene-search", tags=[ApiSections.GENOMES])
+@api_controller("genome-search", tags=[ApiSections.GENOMES])
 class GenomeSearchController:
     @http_post(
         "/",
@@ -139,7 +152,7 @@ class GenomeSearchController:
         data = GenomeSearchData(
             job_id=job.id,
             status=job.status,
-            status_url=f"{EMG_CONFIG.service_urls.app_root.rstrip('/')}/{settings.BASE_URL}genomes/gene-search/status/{job.id}/",
+            status_url=f"{EMG_CONFIG.service_urls.app_root.rstrip('/')}/{settings.BASE_URL}genome-search/status/{job.id}/",
         )
         if include_results and job.status == "SUCCESSFUL":
             payload = job.return_value
