@@ -219,6 +219,11 @@ def _run_map_batch(assembly_analyses_batch_id: uuid.UUID):
             ("-work-dir", nextflow_workdir),
             ("--input", map_samplesheet_path),
             ("--outdir", map_outdir),
+            "--skip_antismash",
+            "--skip_gecco",
+            "--skip_sanntis",
+            "--skip_rgi",
+            "--skip_deeparg",
             EMG_CONFIG.slurm.use_nextflow_tower and "-with-tower",
             ("-ansi-log", "false"),
         ]
