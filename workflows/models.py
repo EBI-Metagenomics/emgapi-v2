@@ -241,12 +241,20 @@ class AssemblyAnalysisPipelineStatus(models.TextChoices):
     """
     Pipeline execution states (synced from Prefect).
     Maps Prefect flow states to batch-level pipeline states.
+
+    - RUNNING: the pipeline runs, or it finished and its results are not imported yet.
+    - COMPLETED: the import validated and imported the results.
+    - NO_RESULTS: the pipeline run finished without results for this analysis
+      (e.g. VIRify finds no viral sequence). This is not a failure.
+    - FAILED: the pipeline run failed, or the import found results that are not valid.
+
     TODO: We should revisit all the different pipeline status and centralise them
     """
 
     PENDING = "pending", "Pending"
     RUNNING = "running", "Running"
     COMPLETED = "completed", "Completed"
+    NO_RESULTS = "no_results", "No results"
     FAILED = "failed", "Failed"
 
 
@@ -261,6 +269,7 @@ class PipelineStatusCounts(BaseModel):
     pending: int = Field(0, ge=0)
     running: int = Field(0, ge=0)
     completed: int = Field(0, ge=0)
+    no_results: int = Field(0, ge=0)
     failed: int = Field(0, ge=0)
 
     @property
@@ -412,7 +421,29 @@ class AssemblyAnalysisBatchAnalysis(
         return f"{self.batch.id} - {self.analysis.accession}"
 
 
-class AssemblyAnalysisBatchManager(models.Manager):
+class AssemblyAnalysisBatchQuerySet(models.QuerySet):
+    def analysis_pipeline_versions(self) -> list[Analysis.PipelineVersions]:
+        """
+        Get the pipeline versions of the analyses in these batches.
+
+        :return: The versions, oldest first. Empty if the batches have no analyses.
+        """
+        versions = set(
+            Analysis.objects.filter(assembly_analysis_batches__in=self).values_list(
+                "pipeline_version", flat=True
+            )
+        )
+        # PipelineVersions is in version order
+        return [
+            version
+            for version in Analysis.PipelineVersions
+            if version.value in versions
+        ]
+
+
+class AssemblyAnalysisBatchManager(
+    models.Manager.from_queryset(AssemblyAnalysisBatchQuerySet)
+):
 
     def get_or_create_batches_for_study(
         self,
@@ -437,7 +468,7 @@ class AssemblyAnalysisBatchManager(models.Manager):
         - Creating batches
 
         :param study: The study
-        :param pipeline: Pipeline version filter (default: v6)
+        :param pipeline: Pipeline version filter (default: the configured assembly analysis pipeline version)
         :param chunk_size: Maximum analyses per batch (default: from config)
         :param max_analyses: Maximum total analyses to process (safety cap)
         :param workspace_dir: The workspace directory (default: working dir, each pipeline will have its own subdir)
@@ -448,7 +479,9 @@ class AssemblyAnalysisBatchManager(models.Manager):
         """
         # Apply defaults
         if pipeline is None:
-            pipeline = Analysis.PipelineVersions.v6
+            pipeline = Analysis.pipeline_version_from_config(
+                settings.EMG_CONFIG.assembly_analysis_pipeline.pipeline_version
+            )
 
         if chunk_size is None:
             chunk_size = (
@@ -532,6 +565,7 @@ class AssemblyAnalysisBatchManager(models.Manager):
             batch = self._create_for_analyses(
                 study=study,
                 analysis_ids=chunk,
+                pipeline=pipeline,
                 workspace_dir=workspace_dir,
                 contaminant_reference=contaminant_reference,
             )
@@ -543,6 +577,7 @@ class AssemblyAnalysisBatchManager(models.Manager):
         self,
         study: "Study",
         analysis_ids: list[int],
+        pipeline: Analysis.PipelineVersions,
         workspace_dir: Path = None,
         contaminant_reference: str = None,
     ) -> "AssemblyAnalysisBatch":
@@ -554,6 +589,7 @@ class AssemblyAnalysisBatchManager(models.Manager):
 
         :param study: The study
         :param analysis_ids: List of analysis IDs
+        :param pipeline: Pipeline version of the analyses, used in the batch directory name
         :param workspace_dir: Optional base workspace directory
         :param contaminant_reference: Optional contaminant reference name to store on batch jobs
         :return: Created batch
@@ -568,7 +604,7 @@ class AssemblyAnalysisBatchManager(models.Manager):
         batch.save()
 
         # It would be also possible to move this into the save method (but I rather not... I think).
-        dir_name = f"assembly_v6_batch_{str(batch.id)[:8]}"
+        dir_name = f"assembly_{pipeline.value.lower()}_batch_{str(batch.id)[:8]}"
 
         if workspace_dir:
             results_dir = Path(
@@ -702,6 +738,30 @@ class AssemblyAnalysisBatch(StudyAnalysisBatch):
         self.save()
         return self
 
+    def check_pipeline_version_is_configured(self) -> None:
+        """
+        Raise if an analysis of the batch has another MGnify pipeline version than the configured one.
+
+        The runner uses the configured pipeline revisions (e.g. ASA 6.1.0, MAP 5.0.x and VIRify 4.1.x for v6.1).
+        A batch of another version must not run, because its results would be stored under the wrong version.
+
+        :raises ValueError: If an analysis of the batch has another pipeline version
+        """
+        configured_version = Analysis.pipeline_version_from_config(
+            settings.EMG_CONFIG.assembly_analysis_pipeline.pipeline_version
+        )
+        other_versions = set(
+            self.analyses.exclude(pipeline_version=configured_version).values_list(
+                "pipeline_version", flat=True
+            )
+        )
+        if other_versions:
+            raise ValueError(
+                f"Batch {self.id} has analyses of pipeline version(s) {sorted(other_versions)}, "
+                f"but the configured assembly analysis pipeline version is {configured_version}. "
+                f"The batch cannot run with this configuration."
+            )
+
     def get_pipeline_version(
         self, pipeline_type: AssemblyAnalysisPipeline
     ) -> Optional[str]:
@@ -727,6 +787,27 @@ class AssemblyAnalysisBatch(StudyAnalysisBatch):
         :return: Path to pipeline workspace
         """
         return Path(self.workspace_dir) / str(pipeline_type)
+
+    def publishable_batch_analyses(
+        self,
+    ) -> "models.QuerySet[AssemblyAnalysisBatchAnalysis]":
+        """
+        The batch analyses whose results are published: all the pipelines finished.
+
+        ASA must be COMPLETED. VIRify and MAP must be COMPLETED or NO_RESULTS.
+        The copy and the study summary use this, so they list the same analyses.
+
+        :return: The publishable batch analyses
+        """
+        finished = [
+            AssemblyAnalysisPipelineStatus.COMPLETED,
+            AssemblyAnalysisPipelineStatus.NO_RESULTS,
+        ]
+        return self.batch_analyses.filter(
+            asa_status=AssemblyAnalysisPipelineStatus.COMPLETED,
+            virify_status__in=finished,
+            map_status__in=finished,
+        )
 
     def refresh_analysis_count(self):
         """
@@ -806,6 +887,15 @@ class AssemblyAnalysisBatch(StudyAnalysisBatch):
                     }
                 ),
             ),
+            no_results_count=Count(
+                "id",
+                filter=Q(
+                    **{
+                        status_field: AssemblyAnalysisPipelineStatus.NO_RESULTS,
+                        "disabled": False,
+                    }
+                ),
+            ),
             failed_count=Count(
                 "id",
                 filter=Q(
@@ -826,6 +916,7 @@ class AssemblyAnalysisBatch(StudyAnalysisBatch):
             pending=result["pending_count"],
             running=result["running_count"],
             completed=result["completed_count"],
+            no_results=result["no_results_count"],
             failed=result["failed_count"],
         )
         setattr(self.pipeline_status_counts, pipeline_key, counts)

@@ -1,3 +1,4 @@
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -14,6 +15,9 @@ from workflows.flows.analysis.assembly.tasks.copy_out_of_production_assembly_ana
     copy_out_of_production_analysis_results_to_destination_folder,
     copy_out_of_production_assembly_analysis_results,
     copy_single_out_of_production_analysis_results,
+)
+from workflows.flows.analysis.assembly.tasks.process_import_results import (
+    exclude_failed_analyses,
 )
 from workflows.models import AssemblyAnalysisPipeline
 
@@ -166,6 +170,20 @@ class TestCopyOutOfProductionAnalysisResultsToDestinationFolder:
             assert call.kwargs["results_workspace"] == results_workspace
 
 
+def make_virify_gff(results_workspace: Path, assembly_accession: str) -> Path:
+    """Write the final VIRify GFF of one assembly, so VIRify has results for it.
+
+    :return: The VIRify results directory of the assembly.
+    """
+    virify_source_base = (
+        results_workspace / AssemblyAnalysisPipeline.VIRIFY.value / assembly_accession
+    )
+    gff_dir = virify_source_base / EMG_CONFIG.virify_pipeline.final_gff_folder
+    gff_dir.mkdir(parents=True)
+    (gff_dir / f"{assembly_accession}_virify.gff.gz").write_bytes(b"gff")
+    return virify_source_base
+
+
 @pytest.mark.django_db
 class TestCopySingleOutOfProductionAnalysisResults:
     """Direct tests of the ASA/VIRify/MAP copy logic, mocking only ``copy_schema_directories``."""
@@ -189,7 +207,7 @@ class TestCopySingleOutOfProductionAnalysisResults:
             source=results_workspace / AssemblyAnalysisPipeline.ASA.value / "acc",
             message="ASA results are missing",
         )
-        mock_copy_schema_directories.return_value = (False, [asa_error])
+        mock_copy_schema_directories.return_value = [asa_error]
 
         result = copy_single_out_of_production_analysis_results(
             analysis_id=analysis.id,
@@ -214,7 +232,7 @@ class TestCopySingleOutOfProductionAnalysisResults:
         """No VIRify/MAP directories present means no extra copy attempts, and overall success."""
         analysis = setup_analysis
         results_workspace = tmp_path / "results"
-        mock_copy_schema_directories.return_value = (True, [])
+        mock_copy_schema_directories.return_value = []
 
         result = copy_single_out_of_production_analysis_results(
             analysis_id=analysis.id,
@@ -241,12 +259,7 @@ class TestCopySingleOutOfProductionAnalysisResults:
         results_workspace = tmp_path / "results"
         assembly_accession = analysis.assembly_or_run.first_accession
 
-        virify_source_base = (
-            results_workspace
-            / AssemblyAnalysisPipeline.VIRIFY.value
-            / assembly_accession
-        )
-        virify_source_base.mkdir(parents=True)
+        virify_source_base = make_virify_gff(results_workspace, assembly_accession)
 
         virify_error = CopyError(
             pipeline_name=AssemblyAnalysisPipeline.VIRIFY.value,
@@ -254,8 +267,8 @@ class TestCopySingleOutOfProductionAnalysisResults:
             message="VIRify copy failed",
         )
         mock_copy_schema_directories.side_effect = [
-            (True, []),  # ASA succeeds
-            (False, [virify_error]),  # VIRify fails
+            [],  # ASA succeeds
+            [virify_error],  # VIRify fails
         ]
 
         result = copy_single_out_of_production_analysis_results(
@@ -282,16 +295,12 @@ class TestCopySingleOutOfProductionAnalysisResults:
         results_workspace = tmp_path / "results"
         assembly_accession = analysis.assembly_or_run.first_accession
 
-        (
-            results_workspace
-            / AssemblyAnalysisPipeline.VIRIFY.value
-            / assembly_accession
-        ).mkdir(parents=True)
+        make_virify_gff(results_workspace, assembly_accession)
         (
             results_workspace / AssemblyAnalysisPipeline.MAP.value / assembly_accession
         ).mkdir(parents=True)
 
-        mock_copy_schema_directories.return_value = (True, [])
+        mock_copy_schema_directories.return_value = []
 
         result = copy_single_out_of_production_analysis_results(
             analysis_id=analysis.id,
@@ -301,6 +310,70 @@ class TestCopySingleOutOfProductionAnalysisResults:
 
         assert result.success is True
         assert mock_copy_schema_directories.call_count == 3
+
+    @patch(
+        "workflows.flows.analysis.assembly.tasks.copy_out_of_production_assembly_analysis_results.copy_schema_directories"
+    )
+    def test_virify_without_results_is_skipped(
+        self,
+        mock_copy_schema_directories,
+        setup_analysis,
+        prefect_harness,
+        tmp_path,
+    ):
+        """VIRify found no viral sequence (no final GFF): ASA and MAP are copied."""
+        analysis = setup_analysis
+        results_workspace = tmp_path / "results"
+        assembly_accession = analysis.assembly_or_run.first_accession
+
+        (
+            results_workspace
+            / AssemblyAnalysisPipeline.VIRIFY.value
+            / assembly_accession
+            / EMG_CONFIG.virify_pipeline.final_gff_folder
+        ).mkdir(parents=True)
+        (
+            results_workspace / AssemblyAnalysisPipeline.MAP.value / assembly_accession
+        ).mkdir(parents=True)
+
+        mock_copy_schema_directories.return_value = []
+
+        result = copy_single_out_of_production_analysis_results(
+            analysis_id=analysis.id,
+            destination_root=tmp_path / "ftp",
+            results_workspace=results_workspace,
+        )
+
+        assert result.success is True
+        assert [
+            call.kwargs["source_base"]
+            for call in mock_copy_schema_directories.call_args_list
+        ] == [
+            results_workspace / pipeline.value / assembly_accession
+            for pipeline in (AssemblyAnalysisPipeline.ASA, AssemblyAnalysisPipeline.MAP)
+        ]
+
+
+@pytest.mark.django_db
+def test_exclude_failed_analyses_excludes_qc_failed(
+    raw_reads_mgnify_study, raw_reads_mgnify_sample, mgnify_assemblies
+):
+    analyses = [
+        Analysis.objects.create(
+            study=raw_reads_mgnify_study,
+            sample=raw_reads_mgnify_sample[0],
+            ena_study=raw_reads_mgnify_study.ena_study,
+            assembly=mgnify_assemblies[i],
+        )
+        for i in range(2)
+    ]
+    analyses[1].mark_status(Analysis.AnalysisStates.ANALYSIS_QC_FAILED)
+
+    assert list(
+        exclude_failed_analyses(
+            Analysis.objects.filter(id__in=[a.id for a in analyses])
+        )
+    ) == [analyses[0]]
 
 
 @pytest.mark.django_db

@@ -13,6 +13,9 @@ from workflows.models import (
 )
 from workflows.prefect_utils.flows_utils import django_db_task as task
 
+# The outcome of a successful assembly in analysed_assemblies.csv
+ASA_ANALYSED_SUCCESS = "success"
+
 
 def _read_report_csv(report_csv_path: Path) -> dict[str, str]:
     """
@@ -39,6 +42,10 @@ def parse_asa_end_of_run_reports(
     qc_failed_csv is optional (an empty dict is returned if it doesn't exist), but
     analysed_assemblies_csv is required.
 
+    analysed_assemblies_csv gives the outcome of each analysed assembly. Only
+    ``ASA_ANALYSED_SUCCESS`` is a success. An assembly with another outcome (e.g.
+    ``invalid_summary_gff``) goes in the qc_failed_assemblies, with the outcome as the reason.
+
     :raises ValueError: If analysed_assemblies_csv is missing.
     """
     qc_failed_assemblies = {}
@@ -52,7 +59,16 @@ def parse_asa_end_of_run_reports(
             f"Expected path: {analysed_assemblies_csv}"
         )
 
-    analysed_assemblies = _read_report_csv(analysed_assemblies_csv)
+    analysed_assemblies = {}
+    for assembly_accession, outcome in _read_report_csv(
+        analysed_assemblies_csv
+    ).items():
+        if outcome == ASA_ANALYSED_SUCCESS:
+            analysed_assemblies[assembly_accession] = outcome
+        else:
+            qc_failed_assemblies[assembly_accession] = (
+                f"ASA outcome in {analysed_assemblies_csv.name}: {outcome}"
+            )
     return qc_failed_assemblies, analysed_assemblies
 
 
@@ -63,11 +79,13 @@ def update_asa_batch_relations_from_reports(
     logger,
 ) -> list[AssemblyAnalysisBatchAnalysis]:
     """
-    Sets asa_status on each batch_relation based on whether its assembly appears in
-    analysed_assemblies (COMPLETED) or not (FAILED, whether QC-failed or missing
-    from the reports entirely).
+    Sets asa_status FAILED on each batch_relation whose assembly is not in
+    analysed_assemblies (QC-failed or missing from the reports entirely).
 
-    :return: The batch_relations, with asa_status set, ready for a bulk_update.
+    The batch_relations of the analysed assemblies keep their status (RUNNING):
+    the import sets COMPLETED after it validates and imports the results.
+
+    :return: The failed batch_relations, with asa_status set, ready for a bulk_update.
     """
     relations_to_update = []
 
@@ -77,14 +95,13 @@ def update_asa_batch_relations_from_reports(
 
         if assembly_accession in analysed_assemblies:
             logger.info(f"{analysis} marked as analyzed in the end of run CSV.")
-            batch_relation.asa_status = AssemblyAnalysisPipelineStatus.COMPLETED
-        else:
-            if assembly_accession in qc_failed_assemblies:
-                logger.error(f"QC failed - {analysis}")
-            else:
-                logger.error(f"Assembly {analysis} missing from CSV.")
-            batch_relation.asa_status = AssemblyAnalysisPipelineStatus.FAILED
+            continue
 
+        if assembly_accession in qc_failed_assemblies:
+            logger.error(f"QC failed - {analysis}")
+        else:
+            logger.error(f"Assembly {analysis} missing from CSV.")
+        batch_relation.asa_status = AssemblyAnalysisPipelineStatus.FAILED
         relations_to_update.append(batch_relation)
 
     return relations_to_update
@@ -99,10 +116,15 @@ def update_analyses_from_asa_reports(
 ) -> list[Analysis]:
     """
     Marks ANALYSIS_QC_FAILED (with a reason) on each analysis whose assembly is not
-    in analysed_assemblies. Analyses that did complete are left untouched and not
-    included in the returned list.
+    in analysed_assemblies.
 
-    :return: The analyses that need their QC-failed status persisted via bulk_update.
+    For an analysis whose assembly is in analysed_assemblies, it removes an
+    ANALYSIS_QC_FAILED flag (and its reason) that an earlier attempt set: the import
+    flows skip flagged analyses, so a re-run after a fix starts from these reports.
+    Analyses that did complete and have no flag are left untouched and not included
+    in the returned list.
+
+    :return: The analyses that need their status persisted via bulk_update.
     """
     analyses_to_update = []
 
@@ -113,6 +135,15 @@ def update_analyses_from_asa_reports(
             logger.info(
                 f"{assembly_accession} marked as analyzed in the end of run CSV."
             )
+            if analysis.status.get(AnalysisStates.ANALYSIS_QC_FAILED):
+                logger.info(
+                    f"Removing the ANALYSIS_QC_FAILED flag of an earlier attempt from {analysis}"
+                )
+                analysis.mark_status(
+                    AnalysisStates.ANALYSIS_QC_FAILED, set_status_as=False, save=False
+                )
+                analysis.status.pop(f"{AnalysisStates.ANALYSIS_QC_FAILED}_reason", None)
+                analyses_to_update.append(analysis)
             continue
 
         if assembly_accession in qc_failed_assemblies:
@@ -146,14 +177,15 @@ def set_post_assembly_analysis_states(
 
     The pipeline produces two CSV files:
     - qc_failed_assemblies.csv: Lists assemblies that failed QC checks (assemblyID, reason)
-    - analysed_assemblies.csv: Lists assemblies that completed successfully (assemblyID, info)
+    - analysed_assemblies.csv: Lists the analysed assemblies (assemblyID, outcome).
+      Only the outcome ``success`` is a success; the others are failures (e.g. ``invalid_summary_gff``).
 
     Logic flow:
     1. Read QC failures from qc_failed_assemblies.csv if it exists
     2. Read successful analyses from analysed_assemblies.csv (raises error if the file is missing)
     3. For each assembly analysis:
     - If assembly is in QC failures: Mark workflow_status as FAILED and set status to ANALYSIS_QC_FAILED
-    - If assembly is in successful analyses: Mark workflow_status as COMPLETED
+    - If assembly is in successful analyses: Keep workflow_status (the import sets COMPLETED)
     - If assembly is in neither list: Mark workflow_status as FAILED with unknown reason
     4. Bulk update all analyses to minimize database operations
 

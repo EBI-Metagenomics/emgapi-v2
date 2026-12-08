@@ -274,13 +274,16 @@ def add_dwcr_summaries_to_downloads(mgnify_study_accession: str):
         try:
             study.add_download(
                 DownloadFile(
-                    path=Path("study-summaries") / summary_file.name,
+                    # Each pipeline version has its own folder, e.g. study-summaries/v6/
+                    path=Path("study-summaries")
+                    / pipeline_config.pipeline_version
+                    / summary_file.name,
                     download_type=DownloadType.TAXONOMIC_ANALYSIS,
                     download_group=f"study_summary.{pipeline_config.pipeline_version}.{pipeline_config.pipeline_name}",
                     file_type=DownloadFileType.CSV,
                     short_description=f"DwC-Ready summary of {region} ASV taxonomies using {db} as ref DB",
                     long_description=f"DwC-Ready summary of {region} ASV taxonomies using {db} as ref DB, across all runs in the study",
-                    alias=summary_file.name,
+                    alias=f"{pipeline_config.pipeline_version}/{summary_file.name}",
                 )
             )
         except FileExistsError:
@@ -298,13 +301,16 @@ def add_dwcr_summaries_to_downloads(mgnify_study_accession: str):
         try:
             study.add_download(
                 DownloadFile(
-                    path=Path("study-summaries") / summary_file.name,
+                    # Each pipeline version has its own folder, e.g. study-summaries/v6/
+                    path=Path("study-summaries")
+                    / pipeline_config.pipeline_version
+                    / summary_file.name,
                     download_type=DownloadType.TAXONOMIC_ANALYSIS,
                     download_group=f"study_summary.{pipeline_config.pipeline_version}.{pipeline_config.pipeline_name}",
                     file_type=DownloadFileType.CSV,
                     short_description=f"DwC-Ready summary of closed-ref taxonomies using {db} as ref DB",
                     long_description=f"DwC-Ready summary of closed-reference taxonomies using {db} as ref DB, across all runs in the study",
-                    alias=summary_file.name,
+                    alias=f"{pipeline_config.pipeline_version}/{summary_file.name}",
                 )
             )
         except FileExistsError:

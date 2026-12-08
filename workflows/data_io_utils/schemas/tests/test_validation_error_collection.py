@@ -96,10 +96,9 @@ def test_file_validation_collects_multiple_errors(temp_pipeline_structure):
     file_path = results_dir / f"{identifier}_invalid_content.tsv"
 
     # Validate - should collect both empty file error (if added) and content error
-    success, errors = file_schema.validate_file(file_path)
+    errors = file_schema.validate_file(file_path)
 
     # Should have content validation error (negative values)
-    assert not success
     assert len(errors) > 0
     assert any("Content validation failed" in error for error in errors)
 

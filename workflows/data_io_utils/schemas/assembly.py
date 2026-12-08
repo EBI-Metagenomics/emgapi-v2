@@ -1,6 +1,6 @@
 from enum import Enum
 from pathlib import Path
-from typing import List, Optional
+from typing import List
 
 # Maybe we should put these in a separate schema with stuff
 from mgnify_pipelines_toolkit.schemas.dataframes import (
@@ -43,36 +43,32 @@ from .base import (
 
 # TODO: move this to pipeline-versioned directory (very v6 specific)
 
-
-class ImportResult(BaseModel):
-    """
-    Result of importing or validating a single analysis.
-
-    :param analysis_id: ID of the analysis
-    :param success: Whether import/validation succeeded
-    :param downloads_count: Number of downloads imported (if successful and import mode)
-    :param error: Error message (if failed)
-    """
-
-    analysis_id: int
-    success: bool
-    downloads_count: Optional[int] = None
-    error: Optional[str] = None
+# The RNA FASTA files of ASA, in rnas/: {identifier}_<category>.fasta.gz
+RNA_CATEGORIES = {
+    "SSU": "SSU rRNA",
+    "LSU": "LSU rRNA",
+    "5S": "5S rRNA",
+    "5_8S": "5.8S rRNA",
+    "other_ncRNA": "other non-coding RNA",
+}
 
 
 class AssemblyResultSchema(PipelineResultSchema):
     """
     Assembly pipeline result schema with a predefined structure.
 
-    This class defines the complete schema for Assembly pipeline v6 results,
+    This class defines the complete schema for Assembly pipeline v6.1 results,
     including all expected directories and files.
+
+    The schema also accepts v6 results: the directories and files that v6.1 added
+    (for example ``rnas/``) are optional.
     """
 
     def __init__(self):
         """
         Initialize the Assembly pipeline result schema.
 
-        Creates the complete schema definition for Assembly pipeline v6 results,
+        Creates the complete schema definition for Assembly pipeline v6.1 results,
         including all expected directories and files with their validation rules.
         """
         # QC Directory
@@ -203,6 +199,32 @@ class AssemblyResultSchema(PipelineResultSchema):
                         long_description="Interactive Krona taxonomy chart",
                     ),
                 ),
+            ],
+        )
+
+        # RNAs Directory (since v6.1)
+        # The files are written by get_subunits (mgnify-pipelines-toolkit) in the EXTRACTCOORDS
+        # module. ASA runs it without --separate-subunits-by-models, so the per-kingdom files
+        # (e.g. *_SSU_rRNA_bacteria.RF00177.fasta.gz) are never made: there are only these five.
+        rnas_dir = PipelineDirectorySchema(
+            folder_name=EMG_CONFIG.assembly_analysis_pipeline.rnas_folder,
+            external_folder_name=EMG_CONFIG.assembly_analysis_pipeline.rnas_folder,
+            files=[
+                PipelineFileSchema(
+                    filename_template=f"{{identifier}}_{category}.fasta.gz",
+                    validation_rules=[FileIfExistsIsNotEmptyRule],
+                    download_metadata=DownloadFileMetadata(
+                        file_type=DownloadFileType.FASTA,
+                        download_type=DownloadType.NON_CODING_RNAS,
+                        download_group=analyses.models.Analysis.RNAS,
+                        short_description=f"{description} sequences",
+                        long_description=(
+                            f"Sequences of the assembly contigs that match the {description} "
+                            "Rfam covariance models"
+                        ),
+                    ),
+                )
+                for category, description in RNA_CATEGORIES.items()
             ],
         )
 
@@ -381,6 +403,30 @@ class AssemblyResultSchema(PipelineResultSchema):
                             index_files=[
                                 DownloadFileIndexFileMetadata(index_type="gzi"),
                             ],
+                        ),
+                        # The raw KOfam hits are published since v6.1, so they are optional.
+                        # The HMMER tables are space-separated, so the file type is "other".
+                        PipelineFileSchema(
+                            filename_template="{identifier}_ko_hits.tblout.gz",
+                            validation_rules=[FileIfExistsIsNotEmptyRule],
+                            download_metadata=DownloadFileMetadata(
+                                file_type=DownloadFileType.OTHER,
+                                download_type=DownloadType.FUNCTIONAL_ANALYSIS,
+                                download_group=f"{analyses.models.Analysis.FUNCTIONAL_ANNOTATION}.kegg",
+                                short_description="KOfam sequence hits",
+                                long_description="HMMER sequence hits of the proteins to the KOfam profiles",
+                            ),
+                        ),
+                        PipelineFileSchema(
+                            filename_template="{identifier}_ko_hits.domtblout.gz",
+                            validation_rules=[FileIfExistsIsNotEmptyRule],
+                            download_metadata=DownloadFileMetadata(
+                                file_type=DownloadFileType.OTHER,
+                                download_type=DownloadType.FUNCTIONAL_ANALYSIS,
+                                download_group=f"{analyses.models.Analysis.FUNCTIONAL_ANNOTATION}.kegg",
+                                short_description="KOfam domain hits",
+                                long_description="HMMER domain hits of the proteins to the KOfam profiles.",
+                            ),
                         ),
                     ],
                 ),
@@ -689,11 +735,12 @@ class AssemblyResultSchema(PipelineResultSchema):
         # Initialize parent class
         super().__init__(
             pipeline_name="Assembly",
-            pipeline_version="v6",
+            pipeline_version="v6.1",
             directories=[
                 qc_dir,
                 cds_dir,
                 taxonomy_dir,
+                rnas_dir,
                 functional_dir,
                 pathways_dir,
                 annotation_summary_dir,
