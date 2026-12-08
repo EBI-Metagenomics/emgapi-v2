@@ -283,7 +283,9 @@ def add_dwcr_summaries_to_downloads(mgnify_study_accession: str):
                     file_type=DownloadFileType.CSV,
                     short_description=f"DwC-Ready summary of {region} ASV taxonomies using {db} as ref DB",
                     long_description=f"DwC-Ready summary of {region} ASV taxonomies using {db} as ref DB, across all runs in the study",
-                    alias=f"{pipeline_config.pipeline_version}/{summary_file.name}",
+                    alias=str(
+                        Path(pipeline_config.pipeline_version) / summary_file.name
+                    ),
                 )
             )
         except FileExistsError:
@@ -310,7 +312,9 @@ def add_dwcr_summaries_to_downloads(mgnify_study_accession: str):
                     file_type=DownloadFileType.CSV,
                     short_description=f"DwC-Ready summary of closed-ref taxonomies using {db} as ref DB",
                     long_description=f"DwC-Ready summary of closed-reference taxonomies using {db} as ref DB, across all runs in the study",
-                    alias=f"{pipeline_config.pipeline_version}/{summary_file.name}",
+                    alias=str(
+                        Path(pipeline_config.pipeline_version) / summary_file.name
+                    ),
                 )
             )
         except FileExistsError:

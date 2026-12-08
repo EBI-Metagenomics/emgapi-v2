@@ -130,7 +130,7 @@ class Command(BaseCommand):
             # name:      "PRJEB12345_SILVA-SSU_study_summary.tsv"
             # new_alias: "v6/PRJEB12345_SILVA-SSU_study_summary.tsv"
             name = download["alias"]
-            new_alias = f"{version}/{name}"
+            new_alias = str(Path(version) / name)
             # sources: ".../study-summaries/<name>" in the roots where the file exists
             # targets: ".../study-summaries/<version>/<name>" in both roots
             sources = [d / name for d in summaries_dirs if (d / name).is_file()]

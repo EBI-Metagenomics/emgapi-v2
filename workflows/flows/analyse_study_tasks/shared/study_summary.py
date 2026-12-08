@@ -289,7 +289,9 @@ def add_study_summaries_to_downloads(
                     file_type=DownloadFileType.TSV,
                     short_description=f"Summary of {db_or_region} taxonomies",
                     long_description=f"Summary of {db_or_region} taxonomic assignments, across all runs in the study",
-                    alias=f"{pipeline_config.pipeline_version}/{summary_file.name}",
+                    alias=str(
+                        Path(pipeline_config.pipeline_version) / summary_file.name
+                    ),
                 )
             )
         except FileExistsError:

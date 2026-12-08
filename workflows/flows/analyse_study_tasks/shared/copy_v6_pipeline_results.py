@@ -215,7 +215,7 @@ def copy_v6_study_summaries(
         else EMG_CONFIG.slurm.ftp_results_dir
     )
     destination = f"{destination_root}/{accession_prefix_separated_dir_path(study.first_accession, -3)}/study-summaries/"
-    target = f"{destination}{pipeline_version}/"
+    target = trailing_slash_ensured_dir(Path(destination) / pipeline_version)
 
     flowrun = run_deployment(
         name="move-data/move_data_deployment",

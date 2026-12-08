@@ -32,10 +32,10 @@ def study_downloads(raw_reads_mgnify_study):
         DownloadFile(
             download_type=DownloadType.TAXONOMIC_ANALYSIS,
             file_type=DownloadFileType.TSV,
-            alias=f"{raw_reads_mgnify_study.first_accession}_SILVA-SSU_study_summary.tsv",
+            alias=f"v6/{raw_reads_mgnify_study.first_accession}_SILVA-SSU_study_summary.tsv",
             short_description="Summary of SILVA-SSU taxonomies",
             long_description="Summary of SILVA-SSU taxonomic assignments, across all runs in the study",
-            path="study-summaries/amplicon_study_summary.tsv",
+            path="study-summaries/v6/amplicon_study_summary.tsv",
             download_group="study_summary.v6.amplicon",
         )
     )
