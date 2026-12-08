@@ -15,11 +15,36 @@ from workflows.models import (
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    "virify_status, map_status, copied",
+    [
+        # VIRify found no viral sequence, MAP ran
+        (
+            AssemblyAnalysisPipelineStatus.NO_RESULTS,
+            AssemblyAnalysisPipelineStatus.COMPLETED,
+            [AssemblyAnalysisPipeline.ASA, AssemblyAnalysisPipeline.MAP],
+        ),
+        # VIRify and MAP did not run
+        (
+            AssemblyAnalysisPipelineStatus.PENDING,
+            AssemblyAnalysisPipelineStatus.PENDING,
+            [AssemblyAnalysisPipeline.ASA],
+        ),
+        (
+            AssemblyAnalysisPipelineStatus.COMPLETED,
+            AssemblyAnalysisPipelineStatus.COMPLETED,
+            list(AssemblyAnalysisPipeline),
+        ),
+    ],
+)
 @patch(
     "workflows.flows.analyse_study_tasks.shared.copy_v6_pipeline_results.copy_schema_directories"
 )
-def test_copy_single_analysis_results_skips_missing_optional_outputs(
+def test_copy_single_analysis_results_copies_only_completed_pipelines(
     mock_copy_schema_directories,
+    virify_status,
+    map_status,
+    copied,
     raw_reads_mgnify_study,
     raw_reads_mgnify_sample,
     mgnify_assemblies,
@@ -36,23 +61,18 @@ def test_copy_single_analysis_results_skips_missing_optional_outputs(
         sample=raw_reads_mgnify_sample[0],
         ena_study=raw_reads_mgnify_study.ena_study,
         assembly=mgnify_assemblies[0],
-        pipeline_version="6.0",
+        pipeline_version="6.1",
     )
     batch_analysis_job = AssemblyAnalysisBatchAnalysis.objects.create(
         batch=batch,
         analysis=analysis,
         asa_status=AssemblyAnalysisPipelineStatus.COMPLETED,
-        virify_status=AssemblyAnalysisPipelineStatus.COMPLETED,
-        map_status=AssemblyAnalysisPipelineStatus.COMPLETED,
+        virify_status=virify_status,
+        map_status=map_status,
     )
     assembly_accession = analysis.assembly_or_run.first_accession
 
-    asa_source_base = (
-        batch.get_pipeline_workspace(AssemblyAnalysisPipeline.ASA) / assembly_accession
-    )
-    asa_source_base.mkdir(parents=True)
-
-    mock_copy_schema_directories.return_value = (True, [])
+    mock_copy_schema_directories.return_value = []
 
     result = copy_single_analysis_results(
         analysis=analysis,
@@ -63,7 +83,10 @@ def test_copy_single_analysis_results_skips_missing_optional_outputs(
 
     assert result.success is True
     assert result.errors == []
-    assert mock_copy_schema_directories.call_count == 1
-    assert (
-        mock_copy_schema_directories.call_args.kwargs["source_base"] == asa_source_base
-    )
+    assert [
+        call.kwargs["source_base"]
+        for call in mock_copy_schema_directories.call_args_list
+    ] == [
+        batch.get_pipeline_workspace(pipeline) / assembly_accession
+        for pipeline in copied
+    ]

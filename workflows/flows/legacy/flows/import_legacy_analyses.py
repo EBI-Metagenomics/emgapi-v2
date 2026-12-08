@@ -5,7 +5,7 @@ from django.utils.text import slugify
 from prefect import get_run_logger
 from prefect.artifacts import create_table_artifact
 from prefect.cache_policies import INPUTS, NONE, RUN_ID
-from prefect.task_runners import ProcessPoolTaskRunner
+from prefect.task_runners import ThreadPoolTaskRunner
 from sqlalchemy import select
 
 import activate_django_first  # noqa
@@ -260,13 +260,14 @@ def import_legacy_analyses(mgys: str, fetch_functions: bool = False) -> None:
 @flow(
     name="Import all legacy analyses",
     flow_run_name="Import legacy analyses from all known studies",
-    task_runner=ProcessPoolTaskRunner(max_workers=10),
+    task_runner=ThreadPoolTaskRunner(max_workers=10),
 )
 def import_all_legacy_analyses(fetch_functions: bool = False, mgys_after: int = 0):
     """
     Imports all legacy analyses from all known studies.
 
-    Import up to ten studies in separate processes. Completed study tasks are
+    Import up to ten studies concurrently in separate threads.
+    Threads share the initialized Django app registry. Completed study tasks are
     cached in Prefect result storage for retries of this flow run. A new
     flow run imports all selected studies again. Failed studies fail the parent
     flow after all study tasks finish.
@@ -299,8 +300,8 @@ def import_all_legacy_analyses(fetch_functions: bool = False, mgys_after: int = 
     for mgys, future in futures.items():
         try:
             future.result()
-        except Exception as e:
-            logger.error(f"Failed to import study {mgys}: {e}")
+        except Exception:
+            logger.exception(f"Failed to import study {mgys}")
             failed_study_accessions.append(mgys)
 
     if failed_study_accessions:
@@ -311,5 +312,6 @@ def import_all_legacy_analyses(fetch_functions: bool = False, mgys_after: int = 
         )
         raise RuntimeError(
             f"Failed to import {len(failed_study_accessions)} legacy studies: "
-            + ", ".join(failed_study_accessions)
+            + ", ".join(failed_study_accessions[:10])
+            + ". See the failed-legacy-study-imports artifact for the full list."
         )

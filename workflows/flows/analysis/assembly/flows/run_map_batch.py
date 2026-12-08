@@ -3,18 +3,19 @@ from datetime import timedelta
 from pathlib import Path
 
 from django.db import transaction
-from django.db.models import Q
 from prefect import get_run_logger
 from prefect.cache_policies import NONE
 from prefect.runtime import flow_run
 
 from activate_django_first import EMG_CONFIG
 
-from analyses.models import Analysis, Study
+from analyses.models import Study
 from workflows.flows.analyse_study_tasks.cleanup_pipeline_directories import (
     remove_dir,
 )
-from workflows.flows.analysis.assembly.flows.import_map_batch import import_map_batch
+from workflows.flows.analysis.assembly.flows.import_pipeline_batch import (
+    import_pipeline_batch,
+)
 from workflows.flows.analysis.assembly.tasks.make_samplesheet_assembly import (
     make_samplesheet_for_map,
 )
@@ -54,7 +55,8 @@ def run_map_batch(assembly_analyses_batch_id: uuid.UUID):
     analyses and generate a samplesheet for the MAP pipeline.
 
     The flow is idempotent: analyses that are already COMPLETED for MAP will be skipped.
-    Only analyses with virify_status=COMPLETED and map_status!=COMPLETED will be processed.
+    Only analyses with virify_status in (COMPLETED, NO_RESULTS) and map_status!=COMPLETED will be processed.
+    An analysis that failed VIRify is not published, so MAP does not run for it.
 
     It doesn't validate the results or import them, but the results will be stored in the batch workspace.
 
@@ -106,6 +108,10 @@ def _run_map_batch(assembly_analyses_batch_id: uuid.UUID):
             )
             return
 
+        # Stop before the batch changes: this flow is also a standalone deployment, and it runs
+        # the configured revision, so a batch of another version (e.g. v6 after the v6.1 upgrade) cannot run.
+        assembly_analysis_batch.check_pipeline_version_is_configured()
+
         assembly_analysis_batch.map_flow_run_id = flow_run.id
         assembly_analysis_batch.save()
 
@@ -116,17 +122,13 @@ def _run_map_batch(assembly_analyses_batch_id: uuid.UUID):
     )
 
     # Selection filters for analyses ready for MAP:
-    # - VIRify must have finished (either COMPLETED or FAILED)
-    # - If FAILED, it must be because of ANALYSIS_QC_FAILED
+    # - VIRify must have finished with valid results, or without results (NO_RESULTS)
     # - MAP must not be COMPLETED yet
     analyses_to_process = assembly_analysis_batch.batch_analyses.filter(
-        Q(virify_status=AssemblyAnalysisPipelineStatus.COMPLETED)
-        | Q(
-            virify_status=AssemblyAnalysisPipelineStatus.FAILED,
-            analysis__status__contains={
-                Analysis.AnalysisStates.ANALYSIS_QC_FAILED: True
-            },
-        )
+        virify_status__in=[
+            AssemblyAnalysisPipelineStatus.COMPLETED,
+            AssemblyAnalysisPipelineStatus.NO_RESULTS,
+        ]
     ).exclude(map_status=AssemblyAnalysisPipelineStatus.COMPLETED)
 
     if not analyses_to_process.exists():
@@ -259,21 +261,10 @@ def _run_map_batch(assembly_analyses_batch_id: uuid.UUID):
     else:
         remove_dir(nextflow_workdir)  # will also delete past "abandoned" nextflow files
 
-        logger.info("MAP pipeline completed successfully")
-
+    # The analyses stay RUNNING: the import sets COMPLETED after it imports the results
     logger.info("MAP pipeline completed successfully")
-
-    # Mark only RUNNING analyses as MAP completed (don't overwrite already-COMPLETED ones)
-    completed_count = assembly_analysis_batch.batch_analyses.filter(
-        map_status=AssemblyAnalysisPipelineStatus.RUNNING
-    ).update(map_status=AssemblyAnalysisPipelineStatus.COMPLETED)
-
-    logger.info(
-        f"Marked {completed_count} analyses as MAP completed "
-        f"(out of {assembly_analysis_batch.total_analyses} total)"
-    )
 
     ##################
     # Import results #
     ##################
-    import_map_batch(assembly_analyses_batch_id=assembly_analysis_batch.id)
+    import_pipeline_batch(assembly_analysis_batch.id, AssemblyAnalysisPipeline.MAP)

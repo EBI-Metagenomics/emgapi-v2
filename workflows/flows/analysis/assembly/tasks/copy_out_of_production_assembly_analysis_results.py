@@ -7,9 +7,7 @@ from activate_django_first import EMG_CONFIG
 
 from analyses.models import Analysis, Study
 from workflows.data_io_utils.filenames import accession_prefix_separated_dir_path
-from workflows.data_io_utils.schemas.assembly import AssemblyResultSchema
-from workflows.data_io_utils.schemas.map import MapResultSchema
-from workflows.data_io_utils.schemas.virify import VirifyResultSchema
+from workflows.data_io_utils.schemas.pipelines import result_schema_for
 from workflows.flows.analyse_study_tasks.shared.copy_v6_pipeline_results import (
     BatchCopyResult,
     CopyError,
@@ -19,6 +17,9 @@ from workflows.flows.analysis.assembly.flows.sync_assembly_batch_results import 
     update_analysis_statuses_from_copy_results,
     update_external_results_dirs_from_copy_results,
     update_results_dirs_from_copy_results,
+)
+from workflows.flows.analysis.assembly.tasks.process_import_results import (
+    exclude_failed_analyses,
 )
 from workflows.models import AssemblyAnalysisPipeline
 from workflows.prefect_utils.flows_utils import django_db_task as task
@@ -41,13 +42,10 @@ def copy_out_of_production_assembly_analysis_results(
     """
     study = Study.objects.get(id=study_id)
 
-    # Analyses that failed validation/import earlier in the flow are marked
-    # ANALYSIS_QC_FAILED in the DB. Re-query rather than trust the in-memory
-    # objects, since they may have been fetched before that status was set.
     analysis_ids_ready_for_copy = list(
-        Analysis.objects.filter(id__in=analysis_ids)
-        .exclude_by_statuses([Analysis.AnalysisStates.ANALYSIS_QC_FAILED])
-        .values_list("id", flat=True)
+        exclude_failed_analyses(
+            Analysis.objects.filter(id__in=analysis_ids)
+        ).values_list("id", flat=True)
     )
 
     study_prefix = accession_prefix_separated_dir_path(study.first_accession, -3)
@@ -148,8 +146,10 @@ def copy_single_out_of_production_analysis_results(
     to avoid branching and readability reduction in `copy_single_analysis_results`.
     FIXME: Could be refactored in the future (ochkalova).
     Unlike :func:`copy_single_analysis_results`, there is no batch relation to check
-    per-pipeline completion status against: ASA is always required, and VIRify/MAP
-    are copied only if their result directories are present under ``results_workspace``.
+    per-pipeline completion status against. Call it only for an analysis that is not failed
+    (see :func:`exclude_failed_analyses`): the import validated its results, so the copy does not
+    validate. ASA is always copied. VIRify is copied only if it made results for the assembly
+    (``has_results``), and MAP only if its result directory is present under ``results_workspace``.
 
     :param analysis_id: ID of the analysis to copy results for
     :param results_workspace: Source workspace with ``asa/``, ``virify/``, ``map/`` subdirectories
@@ -183,16 +183,15 @@ def copy_single_out_of_production_analysis_results(
 
     copy_errors: list[CopyError] = []
 
-    asa_source_base = (
-        results_workspace / AssemblyAnalysisPipeline.ASA.value / assembly_accession
-    )
-    asa_copy_success, asa_copy_errors = copy_schema_directories(
-        schema=AssemblyResultSchema(),
-        source_base=asa_source_base,
+    asa_copy_errors = copy_schema_directories(
+        schema=result_schema_for(AssemblyAnalysisPipeline.ASA),
+        source_base=results_workspace
+        / AssemblyAnalysisPipeline.ASA.value
+        / assembly_accession,
         destination_base=destination_base,
         timeout=timeout,
     )
-    if not asa_copy_success:
+    if asa_copy_errors:
         logger.error(f"ASA {analysis.accession} copy for {assembly_accession} failed")
         return BatchCopyResult(
             analysis_id=analysis.id,
@@ -201,26 +200,27 @@ def copy_single_out_of_production_analysis_results(
             errors=asa_copy_errors,
         )
 
-    optional_pipelines = (
-        (AssemblyAnalysisPipeline.VIRIFY, VirifyResultSchema),
-        (AssemblyAnalysisPipeline.MAP, MapResultSchema),
-    )
-    for pipeline, schema_class in optional_pipelines:
-        source_base = results_workspace / pipeline.value / assembly_accession
-        if not source_base.exists():
+    for pipeline in (AssemblyAnalysisPipeline.VIRIFY, AssemblyAnalysisPipeline.MAP):
+        schema = result_schema_for(pipeline)
+        pipeline_workspace = results_workspace / pipeline.value
+        source_base = pipeline_workspace / assembly_accession
+        if (
+            not schema.has_results(pipeline_workspace, assembly_accession)
+            or not source_base.exists()
+        ):
             logger.info(
                 f"No {pipeline.label} output found for {analysis.accession} "
                 f"at {source_base}; skipping optional copy"
             )
             continue
 
-        success, errors = copy_schema_directories(
-            schema=schema_class(),
+        errors = copy_schema_directories(
+            schema=schema,
             source_base=source_base,
             destination_base=destination_base,
             timeout=timeout,
         )
-        if not success:
+        if errors:
             logger.error(f"{pipeline.label} copy for {analysis.accession} failed")
         copy_errors.extend(errors)
 

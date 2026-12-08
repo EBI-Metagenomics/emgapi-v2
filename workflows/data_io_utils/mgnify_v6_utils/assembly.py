@@ -7,10 +7,6 @@ import pandas as pd
 import analyses.models
 from analyses.base_models.with_downloads_models import DownloadFile
 from workflows.data_io_utils.csv.csv_comment_handler import CSVDelimiter
-from workflows.data_io_utils.file_rules.common_rules import (
-    DirectoryExistsRule,
-    FileExistsRule,
-)
 
 if TYPE_CHECKING:
     from workflows.data_io_utils.schemas import (
@@ -41,20 +37,17 @@ class BasePipelineResultImporter:
         """
         self.analysis = analysis
 
-    def import_results(
-        self, schema, base_path: Path, validate_first: bool = True
-    ) -> int:
+    def import_results(self, schema, base_path: Path) -> int:
         """
         Import complete pipeline results into the analysis.
 
         This method must be implemented by subclasses to handle
         pipeline-specific import logic.
+        The caller must validate the results first (``schema.validate_results``).
 
         :param schema: Pipeline result schema instance (PipelineResultSchema)
         :param base_path: Path to pipeline results directory
         :type base_path: Path
-        :param validate_first: Whether to validate structure before import
-        :type validate_first: bool
         :return: Number of downloads generated
         :rtype: int
         :raises NotImplementedError: If not implemented by subclass
@@ -76,32 +69,25 @@ class AssemblyResultImporter(BasePipelineResultImporter):
         self,
         schema: "PipelineResultSchema",
         base_path: Path,
-        validate_first: bool = True,
     ) -> int:
         """
         Complete assembly analysis results importer.
 
         This is the central method that coordinates:
-        - Structure validation (optional)
         - Annotation import
         - Download generation
+
+        It does not validate: the caller must validate the results first (``schema.validate_results``).
 
         :param schema: Pipeline result schema instance (PipelineResultSchema)
         :param base_path: Path to pipeline results directory
         :type base_path: Path
-        :param validate_first: Whether to validate structure before import
-        :type validate_first: bool
         :return: Number of downloads generated
         :rtype: int
         """
         logger.info(f"Importing pipeline results from {base_path}")
 
-        # Import annotations - raises exception on failure
         identifier = self.analysis.assembly.first_accession
-
-        # Validation (optional) - raises exception on failure
-        if validate_first:
-            schema.validate_results(base_path, identifier)
 
         # Walk through schema directories and import files directly
         for dir_schema in schema.directories:
@@ -153,29 +139,19 @@ class AssemblyResultImporter(BasePipelineResultImporter):
         :type base_path: Path
         :param identifier: Pipeline run identifier
         :type identifier: str
-        :raises ValueError: If required files are missing
         """
         dir_path = base_path / dir_schema.folder_name
 
+        # The validation already checked the required directories and files:
+        # an absent one here is optional
         if not dir_path.exists():
-            # Check if a directory is required based on validation rules
-            # TODO: this should be part of the validation itself and not this conditional
-            if DirectoryExistsRule in dir_schema.validation_rules:
-                # TODO: Should we define custom exception?
-                raise ValueError(f"Required directory {dir_path} not found")
             return
 
         # Import files directly from the schema
         for file_schema in dir_schema.files:
-            if file_schema.import_config:  # Only import files that have import config
-                file_path = dir_path / file_schema.get_filename(identifier)
-                # TODO: this should be part of the validation itself and not this conditional
-                if file_path.exists():
-                    self.import_from_pipeline_file_schema(file_schema, file_path)
-                else:
-                    # Check if a file is required based on validation rules
-                    if FileExistsRule in file_schema.validation_rules:
-                        raise ValueError(f"Required file {file_path} not found")
+            file_path = dir_path / file_schema.get_filename(identifier)
+            if file_schema.import_config and file_path.exists():
+                self.import_from_pipeline_file_schema(file_schema, file_path)
 
         # Recurse into subdirectories
         for subdir_schema in dir_schema.subdirectories:

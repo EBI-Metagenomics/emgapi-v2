@@ -35,6 +35,10 @@ def copy_assembly_batch_results(
 
     After copying the files it updates the external_results_dir and results_dir for the analyses.
 
+    Run it after the import flows. It copies the analyses that can be published, and their pipelines
+    with status COMPLETED. It does not validate the results (it only checks that the required
+    directories exist).
+
     :param assembly_analyses_batch_id: The ID of the assembly analysis batch to sync.
     """
     assembly_analysis_batch = AssemblyAnalysisBatch.objects.select_related("study").get(

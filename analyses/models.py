@@ -96,7 +96,8 @@ class Biome(TreeModel):
             .replace("__", "_")
             .strip("_.")
         )
-        return re.sub(r"[^a-zA-Z0-9._]", "", underscore_punctuated)
+        path = re.sub(r"[^a-zA-Z0-9._]", "", underscore_punctuated)
+        return ".".join(label.strip("_") for label in path.split("."))
 
 
 class StudyManager(ENADerivedManager):
@@ -979,6 +980,7 @@ class Analysis(
 
     # ASA
     CODING_SEQUENCES = "coding_sequences"
+    RNAS = "rnas"
     FUNCTIONAL_ANNOTATION = "functional_annotation"
     PATHWAYS_AND_SYSTEMS = "pathways_and_systems"
     ANNOTATION_SUMMARY = "annotation_summary"
@@ -995,6 +997,7 @@ class Analysis(
         TAXONOMIES,
         ANNOTATION_SUMMARY,
         CODING_SEQUENCES,
+        RNAS,
         FUNCTIONAL_ANNOTATION,
         PATHWAYS_AND_SYSTEMS,
     ]
