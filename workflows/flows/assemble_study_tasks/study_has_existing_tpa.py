@@ -15,7 +15,11 @@ from workflows.ena_utils.requestors import (
 from workflows.ena_utils.study import ENAStudyFields, ENAStudyQuery
 
 
-@task(task_run_name="Check for an existing assembly TPA: {reads_study_accession}")
+@task(
+    task_run_name="Check for an existing assembly TPA: {reads_study_accession}",
+    retries=2,
+    retry_delay_seconds=EMG_CONFIG.ena.portal_search_api_retry_delay_seconds,
+)
 def study_has_existing_tpa(reads_study_accession: str) -> list[str]:
     """
     Check if a study seems to have an existing TPA (Third Party Assembly) study.
