@@ -35,37 +35,24 @@ class MapResultSchema(PipelineResultSchema):
 
         Creates the schema definition for MAP pipeline results.
         """
-        # The published MAP GFF is {identifier}_user_mobilome_extra.gff.gz. MAP builds it from
-        # the mobilome GFF and the ASA proteins GFF (proteins_gff in the MAP samplesheet). It has:
+        # The published MAP GFF is {identifier}_mobilome.gff.gz. It has every mobile genetic
+        # element (MGE) of MAP and VIRify, with its flanking repeats: insertion_sequence,
+        # inverted_repeat_element, integron, attC_site, conjugative_integron, direct_repeat,
+        # plasmid, phage_plasmid, viral_sequence, prophage and compositional_outlier. It has no
+        # ASA content. MAP sorts it by start within each contig, compresses it with bgzip and
+        # indexes it (.csi and .gzi), so it can be a JBrowse track.
         #
-        # - Every mobile genetic element (MGE) of MAP and VIRify, with its flanking repeats:
-        #   insertion_sequence, inverted_repeat_element, integron, attC_site,
-        #   conjugative_integron, direct_repeat, plasmid, viral_sequence, prophage and
-        #   compositional_outlier. These are the same features as in {identifier}_mobilome.gff.gz.
-        # - Only the ASA CDS that are "passengers" (more than 90% of the CDS is inside an MGE on
-        #   the same contig) AND have a new functional annotation from MAP: a VIRify `viphog` hit
-        #   and/or a `pathofact2=<summary_string>` from the combined report.
-        #
-        # The passenger CDS lines are copied from the ASA GFF, so they keep their ASA attributes
-        # (ID and the other ASA annotations). MAP adds these attributes to the end of each line:
-        #   viphog, viphog_taxonomy   only when VIRify found a ViPhOG hit
-        #   mobile_element_type       the MGE(s) of the passenger, comma-separated (e.g. the IS family)
-        #   pathofact2                only when the protein is in the combined report
-        #
-        # It does not have the ASA CDS outside MGEs, or the passenger CDS without a MAP annotation:
-        # those are in the ASA GFF. MAP also writes *_user_mobilome_clean.gff.gz (all passengers)
-        # and *_user_mobilome_full.gff.gz (all the ASA CDS), which are not published.
-        #
-        # This is a short-term choice. {identifier}_mobilome.gff.gz has only the MGEs (no ASA
-        # content), but MAP v5 writes it with gzip, not bgzip, and does not index it, so it cannot
-        # be a JBrowse track. When MAP indexes that file, publish it instead of this one.
+        # MAP also writes the derived *_user_mobilome_{clean,extra,full}.gff.gz, which are not
+        # published. They add the ASA CDS (proteins_gff in the MAP samplesheet) to the MGEs, with
+        # the MGE type and the combined report summary_string as attributes. That data is already
+        # in the ASA GFF, the mobilome GFF and the combined report.
         gff_dir = PipelineDirectorySchema(
             folder_name=EMG_CONFIG.map_pipeline.final_gff_folder,
             external_folder_name="mobilome-annotation/gff",
             validation_rules=[DirectoryExistsRule],
             files=[
                 PipelineFileSchema(
-                    filename_template="{identifier}_user_mobilome_extra.gff.gz",
+                    filename_template="{identifier}_mobilome.gff.gz",
                     validation_rules=[FileExistsRule, FileIsNotEmptyRule],
                     download_metadata=DownloadFileMetadata(
                         file_type=DownloadFileType.GFF,
@@ -75,9 +62,7 @@ class MapResultSchema(PipelineResultSchema):
                         long_description=(
                             "Mobile genetic elements (insertion sequences, integrons, integrative "
                             "conjugative elements, plasmids, viral sequences, prophages and "
-                            "compositional outliers) and their flanking repeats, in GFF format. "
-                            "It also has the CDS inside a mobile genetic element that have a ViPhOG "
-                            "or a virulence or AMR annotation"
+                            "compositional outliers) and their flanking repeats, in GFF format"
                         ),
                     ),
                     index_files=[
@@ -99,9 +84,9 @@ class MapResultSchema(PipelineResultSchema):
                 "/*_combined_report.tsv",
                 "/*_discarded_mge.txt",
                 "/*_overlap_report.txt",
-                "/gff/*_user_mobilome_extra.gff.gz",
-                "/gff/*_user_mobilome_extra.gff.gz.gzi",
-                "/gff/*_user_mobilome_extra.gff.gz.csi",
+                "/gff/*_mobilome.gff.gz",
+                "/gff/*_mobilome.gff.gz.gzi",
+                "/gff/*_mobilome.gff.gz.csi",
             ],
             files=[
                 # Optional: MAP does not write it when PathoFact2 and the AMR tools find nothing

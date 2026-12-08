@@ -310,7 +310,7 @@ def setup_map_batch_fixtures(map_workspace: Path, scenario: AssemblyTestScenario
     Helper to copy MAP test fixtures into the batch workspace.
     This mimics what the actual MAP pipeline would produce.
 
-    MAP structure: {map_workspace}/{assembly_accession}/gff/{assembly_accession}_user_mobilome_extra.gff.gz
+    MAP structure: {map_workspace}/{assembly_accession}/gff/{assembly_accession}_mobilome.gff.gz
 
     :param map_workspace: The MAP workspace path where results should be created
     :param scenario: Test scenario with study and assembly details
@@ -322,10 +322,8 @@ def setup_map_batch_fixtures(map_workspace: Path, scenario: AssemblyTestScenario
     gff_dir.mkdir(parents=True, exist_ok=True)
 
     # Create a placeholder GFF file to satisfy schema validation
-    # MAP expects a {identifier}_user_mobilome_extra.gff.gz file in the gff subdirectory
-    placeholder_gff = (
-        gff_dir / f"{scenario.assembly_accession_success}_user_mobilome_extra.gff.gz"
-    )
+    # MAP expects a {identifier}_mobilome.gff.gz file in the gff subdirectory
+    placeholder_gff = gff_dir / f"{scenario.assembly_accession_success}_mobilome.gff.gz"
     if not placeholder_gff.exists():
         with gzip.open(placeholder_gff, "wt") as f:
             f.write("##gff-version 3\n# Placeholder MAP output\n")
@@ -681,7 +679,7 @@ def test_prefect_analyse_assembly_flow(
         map_workspace
         / assembly_test_scenario.assembly_accession_success
         / EMG_CONFIG.map_pipeline.final_gff_folder
-        / f"{assembly_test_scenario.assembly_accession_success}_user_mobilome_extra.gff.gz"
+        / f"{assembly_test_scenario.assembly_accession_success}_mobilome.gff.gz"
     )
     assert map_gff.exists()
     # Verify batch-analysis relation reflects all three pipelines

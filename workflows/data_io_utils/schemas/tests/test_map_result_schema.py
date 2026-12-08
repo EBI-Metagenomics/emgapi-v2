@@ -24,7 +24,7 @@ def make_map_results(
     """
     assembly_dir = base_path / identifier
     (assembly_dir / "gff").mkdir(parents=True)
-    gff = assembly_dir / "gff" / f"{identifier}_user_mobilome_extra.gff.gz"
+    gff = assembly_dir / "gff" / f"{identifier}_mobilome.gff.gz"
     with gzip.open(gff, "wt") as f:
         f.write("##gff-version 3\n")
     gff.with_suffix(".gz.gzi").touch()
@@ -36,8 +36,9 @@ def make_map_results(
         f"{identifier}_overlap_report.txt": "contig\tcoord_1\tcoord_2\n",
         # MAP publishes more files; they must not be copied
         f"{identifier}_mobilome.fasta.gz": "",
-        f"gff/{identifier}_mobilome.gff.gz": "",
         f"gff/{identifier}_user_mobilome_clean.gff.gz": "",
+        f"gff/{identifier}_user_mobilome_extra.gff.gz": "",
+        f"gff/{identifier}_user_mobilome_extra.gff.gz.csi": "",
         f"gff/{identifier}_user_mobilome_full.gff.gz": "",
         f"gff/{identifier}_user_mobilome_full.gff.gz.csi": "",
         f"prediction/isescan/{identifier}_1kb_contigs.fasta.tsv": "seqID\n",
@@ -66,7 +67,7 @@ def test_import_map_results_adds_downloads(
     )
 
     expected = {
-        f"mobilome-annotation/gff/{identifier}_user_mobilome_extra.gff.gz",
+        f"mobilome-annotation/gff/{identifier}_mobilome.gff.gz",
         f"mobilome-annotation/{identifier}_discarded_mge.txt",
         f"mobilome-annotation/{identifier}_overlap_report.txt",
     }
@@ -107,8 +108,8 @@ def test_copy_map_results_copies_only_the_published_files(
         "--include=/*_combined_report.tsv",
         "--include=/*_discarded_mge.txt",
         "--include=/*_overlap_report.txt",
-        "--include=/gff/*_user_mobilome_extra.gff.gz",
-        "--include=/gff/*_user_mobilome_extra.gff.gz.gzi",
-        "--include=/gff/*_user_mobilome_extra.gff.gz.csi",
+        "--include=/gff/*_mobilome.gff.gz",
+        "--include=/gff/*_mobilome.gff.gz.gzi",
+        "--include=/gff/*_mobilome.gff.gz.csi",
     ]
     assert command[-1] == "--exclude=*"
