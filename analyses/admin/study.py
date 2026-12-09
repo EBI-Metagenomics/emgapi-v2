@@ -115,6 +115,36 @@ class _StudyPublicationInline(StudyPublicationInline):
     verbose_name_plural = "Publications"
 
 
+class StudyExperimentTypeFilter(admin.SimpleListFilter):
+    """Filter studies by an analysis experiment type."""
+
+    title = "analysis experiment type"
+    parameter_name = "experiment_type"
+
+    def lookups(self, request, model_admin):
+        return Analysis.ExperimentTypes.choices
+
+    def queryset(self, request, queryset):
+        if not self.value():
+            return queryset
+        return queryset.filter(features__contains={"experiment_types": [self.value()]})
+
+
+class StudyPipelineVersionFilter(admin.SimpleListFilter):
+    """Filter studies by an analysis pipeline version."""
+
+    title = "analysis pipeline version"
+    parameter_name = "pipeline_version"
+
+    def lookups(self, request, model_admin):
+        return Analysis.PipelineVersions.choices
+
+    def queryset(self, request, queryset):
+        if not self.value():
+            return queryset
+        return queryset.filter(features__contains={"pipeline_versions": [self.value()]})
+
+
 @admin.register(Study)
 class StudyAdmin(
     ImpersonateOwnerAdminMixin,
@@ -133,7 +163,14 @@ class StudyAdmin(
         _StudyPublicationInline,
     ]
     list_display = ["accession", "updated_at", "title", "display_accessions"]
-    list_filter = ["updated_at", "created_at", "is_private", "watchers"]
+    list_filter = [
+        "updated_at",
+        "created_at",
+        "is_private",
+        "watchers",
+        StudyExperimentTypeFilter,
+        StudyPipelineVersionFilter,
+    ]
     actions = ["resync_with_ena"]
     filter_horizontal = ("watchers",)
     search_fields = [

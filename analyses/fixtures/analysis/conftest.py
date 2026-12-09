@@ -71,8 +71,7 @@ def raw_read_analyses(raw_read_run):
     )
 
     s = mgyas[0].study
-    s.features.has_v6_analyses = True
-    s.save()
+    s.refresh_features()
 
     for mgya in mgyas:
         mgya.refresh_from_db()

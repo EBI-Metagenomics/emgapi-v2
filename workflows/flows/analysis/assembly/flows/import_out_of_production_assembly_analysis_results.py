@@ -11,7 +11,6 @@ from pydantic import Field
 from activate_django_first import EMG_CONFIG
 
 import analyses.models
-from analyses.pipeline_versions import V6_FAMILY_PATTERN
 from emgapiv2.config import normalise_mgnify_pipeline_version
 from workflows.ena_utils.ena_api_requests import (
     get_study_accession_for_assembly,
@@ -325,10 +324,7 @@ def import_out_of_production_assembly_analysis_results(
     )
 
     mgnify_study.refresh_from_db()
-    mgnify_study.features.has_v6_analyses = mgnify_study.analyses.filter(
-        pipeline_version__iregex=V6_FAMILY_PATTERN, is_ready=True
-    ).exists()
-    mgnify_study.save()
+    mgnify_study.refresh_features()
 
     has_ready_imported_analyses = mgnify_study.analyses.filter(
         pipeline_version=pipeline_version, is_ready=True
