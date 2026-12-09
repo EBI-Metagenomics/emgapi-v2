@@ -7,7 +7,6 @@ from ninja_extra.schemas import NinjaPaginationResponseSchema
 from pydantic import Field
 
 import analyses.models
-from analyses.pipeline_versions import is_v6_family
 from analyses.schemas import (
     MGnifyAnalysis,
     MGnifyPublication,
@@ -36,11 +35,19 @@ class MGnifyStudyAccessionLookup(Schema):
 
 
 class StudyListFilters(BiomeFilter):
+    """Use whole-column containment to reuse the study features GIN index."""
+
     has_analyses_from_pipeline: Optional[analyses.models.Analysis.PipelineVersions] = (
         Field(
             None,
-            description="If set, will only show studies with analyses from the specified MGnify pipeline version",
+            description="Only studies with ready analyses from this exact pipeline version. "
+            "Experiment type and pipeline version filters match independently.",
         )
+    )
+
+    experiment_type: Optional[analyses.models.Analysis.ExperimentTypes] = Field(
+        None,
+        description="Only studies with ready analyses of this experiment type.",
     )
 
     search: Optional[str] = Field(
@@ -52,12 +59,12 @@ class StudyListFilters(BiomeFilter):
     def filter_has_analyses_from_pipeline(self, version: str | None) -> Q:
         if not version:
             return Q()
-        if is_v6_family(version):
-            return Q(features__has_v6_analyses=True)
-        if version == analyses.models.Analysis.PipelineVersions.v5:
-            # TODO
-            return Q(features__has_prev6_analyses=True)
-        return Q()
+        return Q(features__contains={"pipeline_versions": [version]})
+
+    def filter_experiment_type(self, experiment_type: str | None) -> Q:
+        if not experiment_type:
+            return Q()
+        return Q(features__contains={"experiment_types": [experiment_type]})
 
 
 @api_controller("studies", tags=[ApiSections.STUDIES])

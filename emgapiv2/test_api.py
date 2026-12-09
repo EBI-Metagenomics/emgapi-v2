@@ -65,6 +65,36 @@ def test_api_study(raw_reads_mgnify_study, ninja_api_client):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    "query, count",
+    [
+        ("has_analyses_from_pipeline=V6.1", 1),
+        ("has_analyses_from_pipeline=V6", 0),
+        ("has_analyses_from_pipeline=V5", 0),
+        ("experiment_type=AMPLI", 1),
+        ("experiment_type=ASSEM", 0),
+        ("experiment_type=AMPLI&has_analyses_from_pipeline=V6.1", 1),
+        ("experiment_type=ASSEM&has_analyses_from_pipeline=V6.1", 0),
+    ],
+)
+def test_api_study_analysis_features(raw_read_analyses, ninja_api_client, query, count):
+    analysis = raw_read_analyses[0]
+    analysis.study.analyses.update(status={})
+    Analysis.objects.filter(pk=analysis.pk).update(
+        status={"analysis_annotations_imported": True},
+        experiment_type="AMPLI",
+        pipeline_version="V6.1",
+    )
+    analysis.study.refresh_features()
+    items = call_endpoint_and_get_data(
+        ninja_api_client, f"/studies/?{query}", count=count
+    )
+    if count:
+        assert items[0]["features"]["experiment_types"] == ["AMPLI"]
+        assert items[0]["features"]["pipeline_versions"] == ["V6.1"]
+
+
+@pytest.mark.django_db
 def test_api_study_insdc_accession_lookup(raw_reads_mgnify_study, ninja_api_client):
     response = call_endpoint_and_get_data(
         ninja_api_client,
