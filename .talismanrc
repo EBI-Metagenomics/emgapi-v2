@@ -93,7 +93,7 @@ fileignoreconfig:
   checksum: 08e2680598ee0719f717dc73019948001ebfcbaf700a3ee2dfb0e442acaebd26
 
 - filename: emgapiv2/settings.py
-  checksum: c2733b3d7d83ed030eda5cd6b431e1e2b96812c07c56e8b62a714539a09aa65b
+  checksum: 5061e83e3679bfa830702903f789e17ae04fc50801f83f0c4b564880c2582c96
 
 - filename: emgapiv2/settings_test.py
   checksum: ded898400b4eda7e3cf75694af1b66235975a85eb5b8f49f3a2c708163a7aad4
