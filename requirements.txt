@@ -2,7 +2,7 @@
 
 # Prefect workflows
 fastapi==0.123.6
-prefect-shell==0.3.1
-prefect-slack==0.3.1
+prefect-shell==0.3.7
+prefect-slack==0.4.0
 prefect-slurm==0.1.7
 importlib-metadata==8.7.1
