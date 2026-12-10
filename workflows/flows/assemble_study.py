@@ -114,7 +114,8 @@ def assemble_study(
         confirmation = suspend_flow_run(
             wait_for_input=ExistingAssemblyTPAInput.with_initial_data(proceed=False),
             timeout=EMG_CONFIG.slurm.default_flow_suspend_awaiting_input_timeout_secs,
-            key=ask_every_time_suspend_for_input_key(),
+            # Distinct key, so the next suspend does not receive this input on resume.
+            key=f"existing-tpa-{ask_every_time_suspend_for_input_key()}",
         )
         if not confirmation.proceed:
             logger.info("Existing assembly TPA found; assembly was not confirmed.")
