@@ -2,7 +2,8 @@
 name: Release GitLab images and update infrastructure
 
 on:  # yamllint disable-line rule:truthy
-  workflow_call:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -12,8 +13,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  test:
+    name: Test
+    uses: ./.github/workflows/test.yml
+    secrets: inherit
+
   build:
     name: Build and deploy EMG API
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -27,7 +34,6 @@ jobs:
           registry_username: ${{ secrets.GITLAB_CONTAINERS_USERNAME }}
           registry_password: ${{ secrets.GITLAB_CONTAINERS_PASSWORD }}
           dockerfile_path: deployment/ebi-wp-k8s-hl/Dockerfile
-          kustomize_image_key: emgapiv2
           manifest_repo_url: ${{ vars.GITLAB_INFRA_REPO_URL }}
           manifest_branch: ${{ vars.GITLAB_INFRA_BRANCH || 'main' }}
           gitops_repo_token: ${{ secrets.GITLAB_INFRA_TOKEN }}
@@ -50,7 +56,6 @@ jobs:
           registry_username: ${{ secrets.GITLAB_CONTAINERS_USERNAME }}
           registry_password: ${{ secrets.GITLAB_CONTAINERS_PASSWORD }}
           build_args: RELEASE_TARGET=sourmash_worker
-          kustomize_image_key: genome-search-worker
           manifest_repo_url: ${{ vars.GITLAB_INFRA_REPO_URL }}
           manifest_branch: ${{ vars.GITLAB_INFRA_BRANCH || 'main' }}
           gitops_repo_token: ${{ secrets.GITLAB_INFRA_TOKEN }}

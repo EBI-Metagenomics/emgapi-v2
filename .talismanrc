@@ -3,10 +3,10 @@ fileignoreconfig:
   allowed_patterns: [dbkey, key='ebi_search__state', "keys: tuple"]
 
 - filename: .github/workflows/release_k8s.yml
-  checksum: c2f566d93a5bfe1010a7db5547118b3ae6fb5f07580ac83bb86cf9d51caf5e77
+  checksum: aadd9a808340350186e845b8bf47f78dbc982fd669fc38bb37064b536c2e4b7d
 
 - filename: .github/workflows/test.yml
-  checksum: f898a10bf5cc7a4d3868c83c6cf31d2e057611517f7d8fa9be3179ea94cb15e4
+  checksum: 6e27204de13a6a06af114c02c6649ef271951e5c10f23fffcef6368c43fc827a
 
 - filename: README.md
   checksum: d8137e9ccf9810642995fd8874cda51b33a1bd41c90f968919e91b6483014d3c
