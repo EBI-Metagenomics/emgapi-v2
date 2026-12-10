@@ -1069,6 +1069,7 @@ def test_prefect_analyse_amplicon_flow(
         135696	sk__Bacteria	k__	p__Bacteroidota	c__Flavobacteriia	o__Flavobacteriales	f__Flavobacteriaceae	g__Flavobacterium
         """))
 
+    ## Pretend that a human resumed the flow with the biome picker.
     def suspend_side_effect(wait_for_input, **kwargs):
         watcher = user_choices[admin_user.username].value
         schema = wait_for_input.model_json_schema()

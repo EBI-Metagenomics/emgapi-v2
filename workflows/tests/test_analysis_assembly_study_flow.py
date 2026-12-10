@@ -539,6 +539,7 @@ def test_prefect_analyse_assembly_flow(
         ],
     )
 
+    # Pretend that a human resumed the flow with the biome picker
     def suspend_side_effect(wait_for_input, **kwargs):
         watcher = user_choices[admin_user.username].value
         schema = wait_for_input.model_json_schema()
