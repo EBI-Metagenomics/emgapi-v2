@@ -271,6 +271,20 @@ deployments:
   work_pool:
     name: slurm
 
+- name: build_catalogue_lexicmap_index_deployment
+  description: Build and activate a LexicMap index for an existing catalogue release.
+  entrypoint: workflows/flows/lexicmap_index.py:build_catalogue_lexicmap_index
+  concurrency_limit: 1
+  work_pool:
+    name: slurm
+    job_variables:
+      cpu: 8
+      memory: 32
+      time_limit: 28
+      env:
+        EMG_LEXICMAP__THREADS: "8"
+        EMG_LEXICMAP__MEMORY_GB: "32"
+
 - name: import_genome_assembly_links_flow_deployment
   description: |-
     Imports data from a TSV file into the GenomeAssemblyLink model.

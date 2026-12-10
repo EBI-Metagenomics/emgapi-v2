@@ -3,7 +3,10 @@ fileignoreconfig:
   allowed_patterns: [dbkey, key='ebi_search__state', "keys: tuple"]
 
 - filename: .github/workflows/release_k8s.yml
-  checksum: 0e93196d244417801fd40ad6bfa01f53a6bf04257371378a1dc3e14cbc7a04d8
+  checksum: c443192f4fa64cfadbc7559b2b344f301c924222cb424c83e3327de9a49b32e7
+
+- filename: .github/workflows/test.yml
+  checksum: 6e27204de13a6a06af114c02c6649ef271951e5c10f23fffcef6368c43fc827a
 
 - filename: README.md
   checksum: d8137e9ccf9810642995fd8874cda51b33a1bd41c90f968919e91b6483014d3c
@@ -73,6 +76,8 @@ fileignoreconfig:
 
 - filename: emgapiv2/api/tests/test_branchwater_jobs.py
   checksum: a8111088f8558bfb0417ea6a5a0d79db650c605e8e5e791122ff95e3febb2168
+- filename: emgapiv2/api/genome_search.py
+  allowed_patterns: [by_key]
 
 - filename: emgapiv2/api/storage.py
   checksum: be76261cc58f5ccea9a0b0d9179894ff3260cb5672aa69a4cfc66732200fed0d
@@ -366,3 +371,4 @@ allowed_patterns:
 - lineage_key
 - artifact_key
 - key="possible-tpa-studies"
+- key=lambda
