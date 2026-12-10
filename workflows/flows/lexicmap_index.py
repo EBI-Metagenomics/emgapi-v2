@@ -5,6 +5,7 @@ from pathlib import Path
 
 from django.db import transaction
 from django.utils import timezone
+from prefect.deployments import run_deployment
 
 from activate_django_first import EMG_CONFIG
 
@@ -74,17 +75,25 @@ def make_lexicmap_index(catalogue_slug: str, results_directory: str):
         ):
             raise ValueError(f"Incomplete LexicMap index; inspect {workdir}")
         shutil.copyfile(manifest, build / "inputs.txt")
-        run_cluster_job(
-            name=f"Publish LexicMap index for {catalogue.pk}",
-            command=cli_command(["mkdir", "-p", published])
-            + " && "
-            + cli_command(["rsync", "-a", f"{build}/", f"{published}/"]),
-            expected_time=timedelta(hours=2),
-            memory="1G",
-            environment={},
-            partition=EMG_CONFIG.slurm.datamover_partition,
-            resubmit_policy=ResubmitAlwaysPolicy,
+        transfer = run_deployment(
+            name="move-data/move_data_deployment",
+            parameters={
+                "source": f"{build}/",
+                "target": f"{published}/",
+                "move_command": "rsync -a",
+                "make_target": True,
+            },
+            job_variables={
+                "partition": EMG_CONFIG.slurm.datamover_partition,
+                "memory": 1,
+                "time_limit": 2,
+            },
+            timeout=timedelta(hours=2).total_seconds(),
         )
+        if transfer.state is None or not transfer.state.is_completed():
+            raise RuntimeError(
+                f"LexicMap publication flow {transfer.id} did not complete"
+            )
         with transaction.atomic():
             GenomeCatalogue.objects.select_for_update().get(pk=catalogue.pk)
             GenomeSearchIndex.objects.filter(
