@@ -24,8 +24,8 @@ jobs:
         with:
           image_repo: ${{ vars.GITLAB_REGISTRY_IMAGE }}
           registry: ${{ vars.GITLAB_REGISTRY }}
-          registry_username: ${{ secrets.GITLAB_REGISTRY_USER }}
-          registry_password: ${{ secrets.GITLAB_REGISTRY_TOKEN }}
+          registry_username: ${{ secrets.GITLAB_CONTAINERS_USERNAME }}
+          registry_password: ${{ secrets.GITLAB_CONTAINERS_PASSWORD }}
           dockerfile_path: deployment/ebi-wp-k8s-hl/Dockerfile
           kustomize_image_key: emgapiv2
           manifest_repo_url: ${{ vars.GITLAB_INFRA_REPO_URL }}
@@ -47,8 +47,8 @@ jobs:
         with:
           image_repo: ${{ vars.GITLAB_REGISTRY_GENOME_SEARCH_IMAGE }}
           registry: ${{ vars.GITLAB_REGISTRY }}
-          registry_username: ${{ secrets.GITLAB_REGISTRY_USER }}
-          registry_password: ${{ secrets.GITLAB_REGISTRY_TOKEN }}
+          registry_username: ${{ secrets.GITLAB_CONTAINERS_USERNAME }}
+          registry_password: ${{ secrets.GITLAB_CONTAINERS_PASSWORD }}
           build_args: RELEASE_TARGET=sourmash_worker
           kustomize_image_key: genome-search-worker
           manifest_repo_url: ${{ vars.GITLAB_INFRA_REPO_URL }}
