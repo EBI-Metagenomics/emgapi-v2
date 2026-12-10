@@ -3,6 +3,9 @@ name: Testing
 
 on: [push, pull_request]  # yamllint disable-line rule:truthy
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -57,6 +60,14 @@ jobs:
         with:
           files: coverage/coverage.xml
           token: ${{ secrets.CODECOV_TOKEN }}
+
+
+  release:
+    name: Release images
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/release_k8s.yml
+    secrets: inherit
 
 
 # Debugging info:

@@ -1,3 +1,5 @@
+ARG RELEASE_TARGET=ci
+
 FROM ubuntu:noble AS base
 LABEL authors="sandyr"
 
@@ -120,3 +122,6 @@ RUN pip --no-input uninstall pydantic; pip --no-input install pydantic==2.10.6
 #TODO: remove the above once https://github.com/eadwinCode/django-ninja-jwt/pull/151
 COPY . .
 RUN python manage.py collectstatic --noinput
+
+# Clippy selects a build stage through build_args.
+FROM ${RELEASE_TARGET} AS release
