@@ -410,9 +410,7 @@ def test_prefect_analyse_assembly_flow(
     admin_user,
     top_level_biomes,
     tmp_path,
-    biome_choices,
     user_choices,
-    analyse_study_input_mocker,
 ):
     """
     Test the complete assembly analysis flow (ASA pipeline).
@@ -541,14 +539,23 @@ def test_prefect_analyse_assembly_flow(
         ],
     )
 
-    # Pretend that a human resumed the flow with the biome picker
-    def suspend_side_effect(wait_for_input=None, **kwargs):
-        if wait_for_input.__name__ == "AnalyseStudyInput":
-            return analyse_study_input_mocker(
-                biome=biome_choices[assembly_test_scenario.biome_path],
-                watchers=[user_choices[admin_user.username]],
-                webin_owner=None,
-            )
+    def suspend_side_effect(wait_for_input, **kwargs):
+        watcher = user_choices[admin_user.username].value
+        schema = wait_for_input.model_json_schema()
+        watcher_options = schema["properties"]["watchers"]["anyOf"]
+        assert {"type": "null"} in watcher_options
+        watcher_array = next(
+            option for option in watcher_options if option.get("type") == "array"
+        )
+        enum_name = watcher_array["items"]["$ref"].removeprefix("#/$defs/")
+        assert watcher in schema["$defs"][enum_name]["enum"]
+        biome = analyses.models.Biome.objects.get(
+            path=assembly_test_scenario.biome_path
+        )
+        return wait_for_input(
+            biome=biome.pretty_lineage,
+            watchers=[watcher],
+        )
 
     mock_suspend_flow_run.side_effect = suspend_side_effect
 
