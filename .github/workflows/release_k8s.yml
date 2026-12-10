@@ -27,7 +27,7 @@ jobs:
           registry_username: ${{ secrets.GITLAB_REGISTRY_USER }}
           registry_password: ${{ secrets.GITLAB_REGISTRY_TOKEN }}
           dockerfile_path: deployment/ebi-wp-k8s-hl/Dockerfile
-          kustomize_image_key: quay.io/microbiome-informatics/emgapiv2
+          kustomize_image_key: emgapiv2
           manifest_repo_url: ${{ vars.GITLAB_INFRA_REPO_URL }}
           manifest_branch: ${{ vars.GITLAB_INFRA_BRANCH || 'main' }}
           gitops_repo_token: ${{ secrets.GITLAB_INFRA_TOKEN }}
@@ -50,7 +50,7 @@ jobs:
           registry_username: ${{ secrets.GITLAB_REGISTRY_USER }}
           registry_password: ${{ secrets.GITLAB_REGISTRY_TOKEN }}
           build_args: RELEASE_TARGET=sourmash_worker
-          kustomize_image_key: quay.io/microbiome-informatics/sourmash-worker
+          kustomize_image_key: genome-search-worker
           manifest_repo_url: ${{ vars.GITLAB_INFRA_REPO_URL }}
           manifest_branch: ${{ vars.GITLAB_INFRA_BRANCH || 'main' }}
           gitops_repo_token: ${{ secrets.GITLAB_INFRA_TOKEN }}
