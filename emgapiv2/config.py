@@ -475,6 +475,16 @@ class RequestTrackerConfig(BaseModel):
     token: str = Field(None)
 
 
+class ProteinsConfig(BaseModel):
+    dataset_dir: str = "/path/to/protein-dataset"
+    # The dataset update's scratch, and where DuckDB spills while it sorts the rows it publishes.
+    tmp_dir: str = "/path/to/protein-dataset-tmp"
+    # DuckDB goes over its memory limit while it sorts, so this is about half of the job memory.
+    duckdb_memory_limit: str = "32GB"
+    # Analyses in one chunk flow run of the protein ingestion. A first estimate.
+    ingestion_chunk_size: int = 50
+
+
 class EMGConfig(BaseSettings):
     amplicon_pipeline: AmpliconPipelineConfig = AmpliconPipelineConfig()
     rawreads_pipeline: RawReadsPipelineConfig = RawReadsPipelineConfig()
@@ -500,6 +510,7 @@ class EMGConfig(BaseSettings):
     sentry_dsn: str = ""
     distribution: DataDistributionConfig = DataDistributionConfig()
     ebi_search: EBISearchConfig = EBISearchConfig()
+    proteins: ProteinsConfig = ProteinsConfig()
 
     model_config = SettingsConfigDict(
         env_prefix="emg_",

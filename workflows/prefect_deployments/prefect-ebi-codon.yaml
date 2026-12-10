@@ -466,3 +466,87 @@ deployments:
     name: slurm
     job_variables:
       memory: 4
+
+- name: ingest_assembly_proteins_deployment
+  description: |-
+    Find the assembly analyses with annotations imported whose proteins are not in the MGYP database yet,
+    and start one chunk flow for each chunk of up to EMG_PROTEINS__INGESTION_CHUNK_SIZE analyses of one study. It does not wait for the chunks.
+    run_assembly_batch starts it once it has synced the batch's results. Run it by hand to ingest existing analyses, of all studies or of one. Both do nothing unless the Prefect variable protein_ingestion_enabled is true.
+  entrypoint: workflows/flows/proteins/ingest_assembly_proteins.py:ingest_assembly_proteins
+  parameters: {}
+  concurrency_limit: 1
+  work_pool:
+    name: slurm
+    job_variables:
+      cpu: 1
+      memory: 4
+      time_limit: 2
+
+- name: ingest_assembly_proteins_chunk_deployment
+  description: |-
+    Give MGYPs to the proteins of each analysis of a chunk, and stage their rows for the dataset update.
+    A failed analysis does not stop the others; the flow fails at the end if any analysis failed. Started by ingest_assembly_proteins_deployment.
+  entrypoint: workflows/flows/proteins/ingest_assembly_proteins.py:ingest_assembly_proteins_chunk
+  parameters: {}
+  concurrency_limit: 8
+  work_pool:
+    name: slurm
+    job_variables:
+      # It reads the results on /nfs, which only the datamover nodes mount.
+      partition: datamover
+      cpu: 4
+      memory: 16
+      time_limit: 24
+
+- name: ingest_analysis_proteins_deployment
+  description: |-
+    Give MGYPs to the proteins of one MGYA, or of every annotated analysis of one ERZ, and stage their rows.
+    Run by hand, to test or to repeat one analysis.
+  entrypoint: workflows/flows/proteins/ingest_assembly_proteins.py:ingest_analysis_proteins
+  parameters: {}
+  work_pool:
+    name: slurm
+    job_variables:
+      # It reads the results on /nfs, which only the datamover nodes mount.
+      partition: datamover
+      cpu: 4
+      memory: 16
+      time_limit: 4
+
+- name: update_protein_dataset_deployment
+  description: |-
+    Publish the staged rows of the MGYP database in the protein dataset, with its metadata snapshot.
+    It holds the lake's catalogue from start to end. A run that finds it held changes nothing and ends as Skipped.
+    A run that fails is retried once, 30 minutes later.
+  entrypoint: workflows/flows/proteins/update_protein_dataset.py:update_protein_dataset
+  parameters: {}
+  concurrency_limit: 1
+  work_pool:
+    name: slurm
+    job_variables:
+      cpu: 8
+      memory: 64
+      time_limit: 12
+  schedules:
+    - cron: "0 2 * * *"
+      timezone: UTC
+      active: false
+
+- name: check_proteins_status_deployment
+  description: |-
+    Log the state of the MGYP database and of the protein dataset, and fail if any of its checks fails: an overdue dataset update,
+    rows staged too long, protein ids near their limit, annotated analyses of a pipeline version with no gene-caller rule, records
+    whose MGYA is in neither emgapi-v2 nor MGnify v1, or a copy of MGnify v1 that no record uses any more.
+  entrypoint: workflows/flows/proteins/check_proteins_status.py:check_proteins_status
+  parameters: {}
+  work_pool:
+    name: slurm
+    job_variables:
+      cpu: 1
+      memory: 2
+      time_limit: 1
+  schedules:
+    - cron: "0 8 * * *"
+      timezone: UTC
+      # Activated at cutover, with the dataset update's.
+      active: false
