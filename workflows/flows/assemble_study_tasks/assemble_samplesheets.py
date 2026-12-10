@@ -79,13 +79,22 @@ def get_reference_genome(
 def update_assembly_metadata(
     nextflow_outdir: Path,
     assembly: analyses.models.Assembly,
+    assembler_name: str,
+    assembler_version: str,
 ) -> None:
     """
     Update assembly with post-assembly metadata like assembler and coverage.
+    The assembler is taken from miassembler's assembled_runs.csv report,
+    since that records the assembler (and version) that actually ran.
     """
     logger = get_run_logger()
     run_accession = assembly.runs_label
     study_accession = assembly.reads_study.ena_study.accession
+
+    assembly.assembler, _ = analyses.models.Assembler.objects.get_or_create(
+        name=assembler_name.lower(), version=assembler_version
+    )
+    logger.info(f"Assembler of {assembly} is {assembly.assembler}")
 
     assembly.dir = str(
         miassembler_run_output_dir(nextflow_outdir, study_accession, run_accession)
@@ -223,6 +232,7 @@ def run_assembler_for_samplesheet(
     )
 
     assembled_run_accessions: list[str] = []
+    assemblers_by_run: dict[str, tuple[str, str]] = {}
     try:
         run_cluster_job(
             name=f"Assemble study {mgnify_study.ena_study.accession} via samplesheet {file_path_shortener(samplesheet_csv, 1, 15, True)}",
@@ -274,6 +284,13 @@ def run_assembler_for_samplesheet(
                     f"refusing to continue with {samplesheet_csv}."
                 )
             assembled_run_accessions = list(assembled_runs_report["run_accession"])
+            assemblers_by_run = {
+                record["run_accession"]: (
+                    record["assembler_name"],
+                    record["assembler_version"],
+                )
+                for record in assembled_runs_report.to_dict("records")
+            }
         elif all_runs_qc_failed:
             logger.warning(
                 f"No {assembled_runs_csv} file, but every run in {samplesheet_csv} "
@@ -305,7 +322,12 @@ def run_assembler_for_samplesheet(
                     status=analyses.models.Assembly.AssemblyStates.ASSEMBLY_COMPLETED,
                     unset_statuses=[assembly.AssemblyStates.ASSEMBLY_FAILED],
                 )
-                update_assembly_metadata(nextflow_outdir, assembly)
+                assembler_name, assembler_version = assemblers_by_run[
+                    assembly.runs_label
+                ]
+                update_assembly_metadata(
+                    nextflow_outdir, assembly, assembler_name, assembler_version
+                )
             else:
                 mark_assembly_status(
                     assembly,
