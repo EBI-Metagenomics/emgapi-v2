@@ -24,6 +24,7 @@ class LexicMapSmokeTest(unittest.TestCase):
             for accession, opener, suffix in (
                 ("MGYG000000001", open, ".fna"),
                 ("MGYG000000002", gzip.open, ".fna.gz"),
+                ("MGYG000000003.1", gzip.open, ".fna.gz"),
             ):
                 with opener(root / f"{accession}{suffix}", "wt") as handle:
                     handle.write(f">contig\n{sequence}\n")
@@ -50,7 +51,7 @@ class LexicMapSmokeTest(unittest.TestCase):
                     )
                     self.assertEqual(
                         {r["genome"] for r in results},
-                        {"MGYG000000001", "MGYG000000002"},
+                        {"MGYG000000001", "MGYG000000002", "MGYG000000003.1"},
                     )
                     self.assertTrue(
                         all(

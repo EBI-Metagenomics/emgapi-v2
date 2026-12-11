@@ -1,3 +1,4 @@
+import gzip
 import shlex
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,9 +13,18 @@ from workflows.flows.lexicmap_index import EMG_CONFIG, make_lexicmap_index
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
+    ("accession_suffix", "fasta_suffix"),
+    [("", ".fna"), (".1", ".fna"), (".1", ".fna.gz")],
+)
+@pytest.mark.parametrize(
     "publish_state", ["completed", "failed", "running", "missing", "exception"]
 )
-def test_index_replacement(genomes, tmp_path, monkeypatch, publish_state):
+def test_index_replacement(
+    genomes, tmp_path, monkeypatch, publish_state, accession_suffix, fasta_suffix
+):
+    first_genome = genomes[0]
+    first_genome.accession += accession_suffix
+    first_genome.save(update_fields=["accession"])
     catalogue = CatalogueGenome.objects.first().catalogue
     previous = GenomeSearchIndex.objects.create(
         catalogue=catalogue,
@@ -27,7 +37,9 @@ def test_index_replacement(genomes, tmp_path, monkeypatch, publish_state):
     for accession in catalogue.genomes.values_list("genome__accession", flat=True):
         genome = tmp_path / "website" / accession / "genome"
         genome.mkdir(parents=True)
-        (genome / f"{accession}.fna").write_text(">contig\nACGT\n")
+        opener = gzip.open if fasta_suffix.endswith(".gz") else open
+        with opener(genome / f"{accession}{fasta_suffix}", "wt") as handle:
+            handle.write(">contig\nACGT\n")
 
     def job(**kwargs):
         assert kwargs["name"].startswith("Build"), "Publication needs a datamover run"

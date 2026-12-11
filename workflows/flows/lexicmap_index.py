@@ -26,9 +26,9 @@ def make_lexicmap_index(catalogue_slug: str, results_directory: str):
     files = sorted(
         p.resolve()
         for p in source.glob("*/genome/MGYG*.fna*")
-        if re.fullmatch(r"MGYG\d+\.fna(?:\.gz)?", p.name)
+        if re.fullmatch(r"MGYG\d+(?:\.\d+)?\.fna(?:\.gz)?", p.name)
     )
-    accessions = [p.name.split(".")[0] for p in files]
+    accessions = [p.name.removesuffix(".gz").removesuffix(".fna") for p in files]
     expected = set(catalogue.genomes.values_list("genome__accession", flat=True))
     if not files or len(files) != len(expected) or set(accessions) != expected:
         raise ValueError("LexicMap FASTA inputs must match catalogue membership")
