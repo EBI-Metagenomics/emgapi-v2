@@ -1,6 +1,6 @@
 from pathlib import Path
 from textwrap import dedent as _
-from typing import List, Optional, Type
+from typing import List, Optional
 
 from prefect import get_run_logger, suspend_flow_run
 from prefect.events import emit_event
@@ -110,7 +110,7 @@ def analysis_amplicon_study(study_accession: str):
 
     class AnalyseStudyInput(RunInput):
         biome: BiomeChoices
-        watchers: Optional[List[Type[UserChoices]]] = Field(
+        watchers: Optional[List[UserChoices]] = Field(
             None,
             description="Admin users watching this study will get status notifications.",
         )
