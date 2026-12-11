@@ -1,16 +1,20 @@
 import shlex
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from prefect.states import Completed, Failed, Running
 
 from genomes.models import CatalogueGenome, GenomeSearchIndex
 from workflows.flows.lexicmap_index import EMG_CONFIG, make_lexicmap_index
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("publish_fails", [False, True])
-def test_index_replacement(genomes, tmp_path, monkeypatch, publish_fails):
+@pytest.mark.parametrize(
+    "publish_state", ["completed", "failed", "running", "missing", "exception"]
+)
+def test_index_replacement(genomes, tmp_path, monkeypatch, publish_state):
     catalogue = CatalogueGenome.objects.first().catalogue
     previous = GenomeSearchIndex.objects.create(
         catalogue=catalogue,
@@ -26,17 +30,32 @@ def test_index_replacement(genomes, tmp_path, monkeypatch, publish_fails):
         (genome / f"{accession}.fna").write_text(">contig\nACGT\n")
 
     def job(**kwargs):
-        if kwargs["name"].startswith("Build"):
-            command = shlex.split(kwargs["command"])
-            output = Path(command[command.index("-O") + 1])
-            output.mkdir()
-            (output / "info.toml").touch()
-        elif publish_fails:
-            raise RuntimeError("Copy failed")
+        assert kwargs["name"].startswith("Build"), "Publication needs a datamover run"
+        command = shlex.split(kwargs["command"])
+        output = Path(command[command.index("-O") + 1])
+        output.mkdir()
+        (output / "info.toml").touch()
 
-    with patch("workflows.flows.lexicmap_index.run_cluster_job", side_effect=job):
+    def publish(**kwargs):
+        previous.refresh_from_db()
+        assert previous.is_active
+        if publish_state == "exception":
+            raise RuntimeError("Copy failed")
+        states = {"completed": Completed(), "failed": Failed(), "running": Running()}
+        return SimpleNamespace(id="transfer-run", state=states.get(publish_state))
+
+    publish_fails = publish_state != "completed"
+    with (
+        patch(
+            "workflows.flows.lexicmap_index.run_cluster_job", side_effect=job
+        ) as build,
+        patch(
+            "workflows.flows.lexicmap_index.run_deployment",
+            side_effect=publish,
+        ) as transfer,
+    ):
         if publish_fails:
-            with pytest.raises(RuntimeError, match="Copy failed"):
+            with pytest.raises(RuntimeError, match="Copy failed|did not complete"):
                 make_lexicmap_index.fn(
                     catalogue_slug=catalogue.pk, results_directory=str(tmp_path)
                 )
@@ -46,6 +65,22 @@ def test_index_replacement(genomes, tmp_path, monkeypatch, publish_fails):
             )
     previous.refresh_from_db()
     index = GenomeSearchIndex.objects.exclude(pk=previous.pk).get()
+    build.assert_called_once()
+    transfer.assert_called_once_with(
+        name="move-data/move_data_deployment",
+        parameters={
+            "source": f"{tmp_path / 'build' / str(index.pk) / 'index.lmi'}/",
+            "target": f"{Path(EMG_CONFIG.lexicmap.publish_root) / index.artifact_path}/",
+            "move_command": "rsync -a",
+            "make_target": True,
+        },
+        job_variables={
+            "partition": EMG_CONFIG.slurm.datamover_partition,
+            "memory": 1,
+            "time_limit": 2,
+        },
+        timeout=7200,
+    )
     assert previous.is_active == publish_fails
     assert index.is_active == (not publish_fails)
     assert index.status == ("FAILED" if publish_fails else "ACTIVE")
