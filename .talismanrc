@@ -95,7 +95,7 @@ fileignoreconfig:
   allowed_patterns: [key]
 
 - filename: emgapiv2/config.py
-  checksum: 08e2680598ee0719f717dc73019948001ebfcbaf700a3ee2dfb0e442acaebd26
+  checksum: 5d5c7e0f9f82f10f8ecd12d2ae95f2b359d821bae18ff40a32b6fb3f4d523d72
 
 - filename: emgapiv2/settings.py
   checksum: c2733b3d7d83ed030eda5cd6b431e1e2b96812c07c56e8b62a714539a09aa65b

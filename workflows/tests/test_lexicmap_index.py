@@ -88,7 +88,7 @@ def test_index_replacement(
         },
         job_variables={
             "partition": EMG_CONFIG.slurm.datamover_partition,
-            "memory": 1,
+            "memory": 4,
             "time_limit": 2,
         },
         timeout=7200,

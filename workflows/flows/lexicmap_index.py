@@ -85,7 +85,7 @@ def make_lexicmap_index(catalogue_slug: str, results_directory: str):
             },
             job_variables={
                 "partition": EMG_CONFIG.slurm.datamover_partition,
-                "memory": 1,
+                "memory": config.publish_memory_gb,
                 "time_limit": 2,
             },
             timeout=timedelta(hours=2).total_seconds(),
