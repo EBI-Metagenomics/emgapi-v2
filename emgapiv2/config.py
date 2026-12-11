@@ -385,6 +385,7 @@ class LexicMapConfig(BaseModel):
     chunks: int = 4
     batch_size: int = 1000
     memory_gb: int = 32
+    publish_memory_gb: int = 4
     search_threads: int = 4
     search_timeout: int = 120
 
