@@ -238,6 +238,9 @@ fileignoreconfig:
 - filename: workflows/flows/assemble_study_tasks/make_samplesheets.py
   allowed_patterns: [key, InstrumentPlatformKeys]
 
+- filename: workflows/tests/test_assemble_study_flow.py
+  allowed_patterns: [key]
+
 - filename: workflows/flows/data_dumps/ebi_search/**/*.py
   ignore_detectors: [filename]
 
