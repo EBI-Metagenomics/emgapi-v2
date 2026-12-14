@@ -7,8 +7,6 @@ fileignoreconfig:
 
 - filename: .github/workflows/test.yml
   checksum: 6e27204de13a6a06af114c02c6649ef271951e5c10f23fffcef6368c43fc827a
-
-- filename: .github/workflows/test.yml
   allowed_patterns: ["POSTGRES_PASSWORD: postgres"]
 
 - filename: README.md
