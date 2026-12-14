@@ -1,40 +1,63 @@
 ---
-name: Release EBI WP K8s HL image
+name: Release GitLab images and update infrastructure
 
 on:  # yamllint disable-line rule:truthy
-  workflow_run:
-    workflows: [Testing]
-    types: [completed]
+  push:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: release-emgapi-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  test:
+    name: Test
+    uses: ./.github/workflows/test.yml
+    secrets: inherit
+
   build:
-    name: Build Docker Image
+    name: Build and deploy EMG API
+    needs: test
     runs-on: ubuntu-latest
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build Docker Image
-        uses: docker/build-push-action@v5
+      - name: Build image and update manifest
+        uses: EBI-Metagenomics/clippy-pirate@v1
         with:
-          context: .
-          file: ./deployment/ebi-wp-k8s-hl/Dockerfile
-          load: true
-          push: false
-          tags: |
-            quay.io/microbiome-informatics/emgapiv2:ebi-wp-k8s-hl
+          image_repo: ${{ vars.GITLAB_REGISTRY_IMAGE }}
+          registry: ${{ vars.GITLAB_REGISTRY }}
+          registry_username: ${{ secrets.GITLAB_CONTAINERS_USERNAME }}
+          registry_password: ${{ secrets.GITLAB_CONTAINERS_PASSWORD }}
+          dockerfile_path: deployment/ebi-wp-k8s-hl/Dockerfile
+          manifest_repo_url: ${{ vars.GITLAB_INFRA_REPO_URL }}
+          manifest_branch: ${{ vars.GITLAB_INFRA_BRANCH || 'main' }}
+          gitops_repo_token: ${{ secrets.GITLAB_INFRA_TOKEN }}
+          overlay_path_main: sites/emgapi/overlays/prod
+          healthcheck_command: python /app/manage.py check
 
-      - name: Login to Quay.io
-        uses: docker/login-action@v3
+  genome-search:
+    name: Build and deploy genome search worker
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build image and update manifest
+        uses: EBI-Metagenomics/clippy-pirate@v1
         with:
-          registry: quay.io
-          username: ${{ secrets.QUAY_USERNAME }}
-          password: ${{ secrets.QUAY_PASSWORD }}
-
-      - name: Push
-        run: docker push quay.io/microbiome-informatics/emgapiv2:ebi-wp-k8s-hl
+          image_repo: ${{ vars.GITLAB_REGISTRY_GENOME_SEARCH_IMAGE }}
+          registry: ${{ vars.GITLAB_REGISTRY }}
+          registry_username: ${{ secrets.GITLAB_CONTAINERS_USERNAME }}
+          registry_password: ${{ secrets.GITLAB_CONTAINERS_PASSWORD }}
+          build_args: RELEASE_TARGET=genome_search_worker
+          manifest_repo_url: ${{ vars.GITLAB_INFRA_REPO_URL }}
+          manifest_branch: ${{ vars.GITLAB_INFRA_BRANCH || 'main' }}
+          gitops_repo_token: ${{ secrets.GITLAB_INFRA_TOKEN }}
+          overlay_path_main: sites/emgapi/overlays/prod
+          healthcheck_command: python /app/manage.py check && lexicmap version

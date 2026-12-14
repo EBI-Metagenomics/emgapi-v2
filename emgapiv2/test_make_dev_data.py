@@ -328,4 +328,10 @@ def test_make_dev_data(
         is_active=True,
     ).exists()
 
+    call_command("refresh_study_features")
+    raw_reads_mgnify_study.refresh_from_db()
+    assert "AMPLI" in raw_reads_mgnify_study.features.experiment_types
+    assert "ASSEM" in raw_reads_mgnify_study.features.experiment_types
+    assert "V6" in raw_reads_mgnify_study.features.pipeline_versions
+
     call_command("dumpdata", "-o", "dev-db.json", "--indent", "2")

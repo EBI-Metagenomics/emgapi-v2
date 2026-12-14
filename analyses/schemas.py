@@ -44,6 +44,7 @@ class Biome(ModelSchema):
 
 
 class MGnifyStudy(ModelSchema):
+    features: analyses.models.Study.StudyFeatures
     accession: str = Field(..., examples=["MGYS00000001"])
     ena_accessions: List[str] = Field(..., examples=[["SRP135937", "PRJNA438545"]])
     title: str = Field(..., examples=["ISS Metagenomes"])

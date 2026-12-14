@@ -36,6 +36,7 @@ from analyses.base_models.with_downloads_models import WithDownloadsModel
 from analyses.base_models.with_experiment_type_models import WithExperimentTypeModel
 from analyses.base_models.with_status_models import SelectByStatusManagerMixin
 from analyses.base_models.with_watchers_models import WithWatchersModel
+from analyses.pipeline_versions import is_v6_family
 from emgapiv2.config import normalise_mgnify_pipeline_version
 from emgapiv2.enum_utils import DjangoChoicesCompatibleStrEnum, FutureStrEnum
 from emgapiv2.model_manager_mixins import SuppressionFilterManagerMixin
@@ -173,6 +174,8 @@ class Study(
 
         has_prev6_analyses: bool = Field(False)
         has_v6_analyses: bool = Field(False)
+        experiment_types: list[str] = Field(default_factory=list)
+        pipeline_versions: list[str] = Field(default_factory=list)
 
     features: StudyFeatures = JSONFieldWithSchema(
         schema=StudyFeatures, default=StudyFeatures
@@ -184,6 +187,21 @@ class Study(
 
     def __str__(self):
         return self.accession
+
+    def refresh_features(self) -> None:
+        """Save study features from ready, unsuppressed analyses."""
+        analyses = self.analyses.filter(is_ready=True, is_suppressed=False)
+        states = list(
+            analyses.order_by()
+            .values_list("experiment_type", "pipeline_version")
+            .distinct()
+        )
+        self.features.experiment_types = sorted({state[0] for state in states})
+        self.features.pipeline_versions = sorted({state[1] for state in states})
+        self.features.has_v6_analyses = any(
+            is_v6_family(version) for version in self.features.pipeline_versions
+        )
+        self.save(update_fields=["features", "updated_at"])
 
     @property
     def results_dir_path(self) -> Path:

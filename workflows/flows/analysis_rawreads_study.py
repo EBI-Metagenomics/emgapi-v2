@@ -12,7 +12,6 @@ from activate_django_first import EMG_CONFIG
 import analyses.base_models.with_experiment_type_models
 import analyses.models
 import ena.models
-from analyses.pipeline_versions import V6_FAMILY_PATTERN
 from workflows.ena_utils.ena_api_requests import (
     get_study_from_ena,
     get_study_readruns_from_ena,
@@ -269,10 +268,7 @@ def analysis_rawreads_study(study_accession: str):
     # delete_study_results_dir(study_outdir, mgnify_study)
 
     mgnify_study.refresh_from_db()
-    mgnify_study.features.has_v6_analyses = mgnify_study.analyses.filter(
-        pipeline_version__iregex=V6_FAMILY_PATTERN, is_ready=True
-    ).exists()
-    mgnify_study.save()
+    mgnify_study.refresh_features()
 
     emit_event(
         event="flow.analysis.finished",

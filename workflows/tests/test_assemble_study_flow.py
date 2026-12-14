@@ -18,6 +18,7 @@ import analyses.models
 import ena.models
 from workflows.data_io_utils.file_rules.base_rules import GlobRule
 from workflows.data_io_utils.file_rules.nodes import Directory
+from workflows.data_io_utils.miassembler_utils import miassembler_run_output_dir
 from workflows.ena_utils.ena_policies import (
     ENALibrarySourcePolicy,
     ENALibraryStrategyPolicy,
@@ -1104,7 +1105,7 @@ def _run_samplesheet_with_reports(
     ).to_csv(samplesheet, index=False)
 
     outdir = tmp_path / "out"
-    outdir.mkdir()
+    outdir.mkdir(exist_ok=True)
     (outdir / "qc_failed_runs.csv").write_text(
         "\n".join(f"{run},{reason}" for run, reason in qc_failed.items())
     )
@@ -1177,6 +1178,57 @@ def test_run_assembler_for_samplesheet_missing_assembled_runs_csv_not_all_qc_fai
             assembly.status["assembly_failed_reason"]
             == f"The miassembler output is missing the {tmp_path / 'out' / 'assembled_runs.csv'} file."
         )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_run_assembler_for_samplesheet_creates_assembler_from_report(
+    prefect_harness,
+    mgnify_assemblies,
+    mock_job_process,
+    mock_process_completion,
+    tmp_path,
+):
+    """
+    The assembler recorded on each assembly comes from assembled_runs.csv.
+    If the reported assembler version is not yet in the database, it is created.
+    """
+    study = mgnify_assemblies[0].reads_study
+    run_accessions = sorted({a.runs_label for a in study.assemblies_reads.all()})
+    reported_name, reported_version = "megahit", "99.9.9"
+    assert not analyses.models.Assembler.objects.filter(
+        name=reported_name, version=reported_version
+    ).exists()
+
+    outdir = tmp_path / "out"
+    for run_accession in run_accessions:
+        coverage_dir = (
+            miassembler_run_output_dir(outdir, study.ena_study.accession, run_accession)
+            / "assembly"
+            / reported_name
+            / reported_version
+            / "coverage"
+        )
+        coverage_dir.mkdir(parents=True)
+        (coverage_dir / f"{run_accession}_coverage.json").write_text(
+            json.dumps({"coverage": 0.5, "coverage_depth": 10.0})
+        )
+
+    _run_samplesheet_with_reports(
+        tmp_path,
+        study,
+        {},
+        "".join(
+            f"{run},{reported_name},{reported_version}\n" for run in run_accessions
+        ),
+    )
+
+    reported_assembler = analyses.models.Assembler.objects.get(
+        name=reported_name, version=reported_version
+    )
+    for assembly in study.assemblies_reads.all():
+        assert assembly.status[assembly.AssemblyStates.ASSEMBLY_COMPLETED]
+        assert assembly.assembler == reported_assembler
+        assert assembly.metadata["coverage"] == 0.5
 
 
 @pytest.mark.django_db(transaction=True)

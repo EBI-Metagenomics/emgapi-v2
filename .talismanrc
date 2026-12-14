@@ -3,7 +3,10 @@ fileignoreconfig:
   allowed_patterns: [dbkey, key='ebi_search__state', "keys: tuple"]
 
 - filename: .github/workflows/release_k8s.yml
-  checksum: 0e93196d244417801fd40ad6bfa01f53a6bf04257371378a1dc3e14cbc7a04d8
+  checksum: c443192f4fa64cfadbc7559b2b344f301c924222cb424c83e3327de9a49b32e7
+
+- filename: .github/workflows/test.yml
+  checksum: 6e27204de13a6a06af114c02c6649ef271951e5c10f23fffcef6368c43fc827a
 
 - filename: .github/workflows/test.yml
   allowed_patterns: ["POSTGRES_PASSWORD: postgres"]
@@ -78,7 +81,10 @@ fileignoreconfig:
   checksum: c481a7bdcc61d84c34245dc82191347db863b19ae4626b27bad33e34a10d90b3
 
 - filename: emgapiv2/api/tests/test_branchwater_jobs.py
-  checksum: 3a4e942c8a3209d69408482437128e9fb66c2c707075f27dc0e5fd0cdc3622b3
+  checksum: 3a128707c4d36041ba317562c350b546ce62be4e9ec616ad04daa8ec24bffc2f
+
+- filename: emgapiv2/api/genome_search.py
+  allowed_patterns: [by_key]
 
 - filename: emgapiv2/api/storage.py
   checksum: be76261cc58f5ccea9a0b0d9179894ff3260cb5672aa69a4cfc66732200fed0d
@@ -96,7 +102,7 @@ fileignoreconfig:
   allowed_patterns: [key]
 
 - filename: emgapiv2/config.py
-  checksum: 9cf7ce816ace8551e4f3e12195fd8f9a76f48167779315179037b67c0ff2f0f2
+  checksum: b089ee221a0854fbd295a42955f83168d910d12108b294e1865e2a8adc9323d2
 
 - filename: emgapiv2/settings.py
   checksum: 11f68dc2264602c1c56b1b25ecfbe6a1ef7489ec40d53c47859089dd9d9bb834
@@ -378,3 +384,4 @@ allowed_patterns:
 - lineage_key
 - artifact_key
 - key="possible-tpa-studies"
+- key=lambda

@@ -116,6 +116,9 @@ class ENAAPIRequest(BaseModel):
                 url=url,
                 params=params,
                 auth=auth,
+                timeout=httpx.Timeout(
+                    5.0, read=EMG_CONFIG.ena.portal_search_api_read_timeout_seconds
+                ),
             )
             if httpx.codes.is_error(r.status_code):
                 raise ENAAccessException(r.text)

@@ -1,6 +1,6 @@
 from pathlib import Path
 from textwrap import dedent as _
-from typing import List, Optional, Type
+from typing import List, Optional
 
 from prefect import get_run_logger, suspend_flow_run
 from prefect.deployments import run_deployment
@@ -98,7 +98,7 @@ def analysis_assembly_study(
 
         class AnalyseStudyInput(RunInput):
             biome: BiomeChoices
-            watchers: Optional[List[Type[UserChoices]]] = Field(
+            watchers: Optional[List[UserChoices]] = Field(
                 None,
                 description="Admin users watching this study will get status notifications.",
             )

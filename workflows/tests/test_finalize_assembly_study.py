@@ -239,6 +239,8 @@ def test_finalize_assembly_study_features_update(
 
     study.refresh_from_db()
     assert study.features.has_v6_analyses is True
+    assert study.features.pipeline_versions == ["V6.99"]
+    assert study.features.experiment_types == [analysis.experiment_type]
 
     # Now test with no ready v6 analyses
     Analysis.objects.filter(study=study, pipeline_version="V6.99").delete()
@@ -246,6 +248,8 @@ def test_finalize_assembly_study_features_update(
     finalize_assembly_study(study.accession)
     study.refresh_from_db()
     assert study.features.has_v6_analyses is False
+    assert study.features.pipeline_versions == []
+    assert study.features.experiment_types == []
 
 
 @pytest.mark.django_db
