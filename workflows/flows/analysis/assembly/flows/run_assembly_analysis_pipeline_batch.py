@@ -5,6 +5,7 @@ from pathlib import Path
 from django.db import transaction
 from django.utils.text import slugify
 from prefect import get_run_logger
+from prefect.deployments import run_deployment
 from prefect.runtime import flow_run
 
 from activate_django_first import EMG_CONFIG
@@ -29,6 +30,7 @@ from workflows.flows.analysis.assembly.tasks.make_samplesheet_assembly import (
 from workflows.flows.analysis.assembly.utils.status_update_hooks import (
     update_batch_status_counts,
 )
+from workflows.flows.proteins.ingest_assembly_proteins import protein_ingestion_enabled
 from workflows.models import (
     AssemblyAnalysisBatch,
     AssemblyAnalysisPipeline,
@@ -63,6 +65,8 @@ def run_assembly_batch(
 
     Additionally, it imports analysis download files for each pipeline, validating results, and generates
     the study summary files for the batch.
+
+    Once the results are synced, it starts the protein ingestion, if the Prefect variable protein_ingestion_enabled is true.
 
     The flow is idempotent and can be restarted from any point:
     - ASA: Only processes analyses without asa_status=COMPLETED
@@ -254,3 +258,10 @@ def run_assembly_batch(
 
     # Sync the files to NFS and the FTP server
     copy_assembly_batch_results(assembly_analyses_batch_id)
+
+    # Accession the proteins of the batch, and of any other pending analysis.
+    if protein_ingestion_enabled():
+        run_deployment(
+            name="ingest-assembly-proteins/ingest_assembly_proteins_deployment",
+            timeout=0,
+        )
