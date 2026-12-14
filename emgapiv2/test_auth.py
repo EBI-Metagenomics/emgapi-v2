@@ -1,6 +1,7 @@
 import pytest
 from django.conf import settings
 from ninja_jwt.tokens import SlidingToken
+from pytest_httpx import HTTPXMock
 
 from emgapiv2.api.auth import (
     authenticate_webin_user,
@@ -12,14 +13,48 @@ from emgapiv2.api.auth import (
 def test_validate_webin_username():
     # Test valid usernames
     assert validate_webin_username("Webin-12345") is True
+    assert validate_webin_username("Webin-09") is True
 
     # Test with broker prefix
     config = settings.EMG_CONFIG.webin
     assert validate_webin_username(f"{config.broker_prefix}Webin-12345") is True
+    assert validate_webin_username(f"{config.broker_prefix}Webin-09") is True
 
     # Test invalid usernames
     assert validate_webin_username("user123") is False
     assert validate_webin_username("mg-user123") is False
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "Webin-",
+        "Webin-12345\n",
+        "Webin-\u0661\u0662\u0663\u0664\u0665",
+    ],
+)
+@pytest.mark.parametrize("use_broker_prefix", [False, True])
+def test_validate_webin_username_rejects_malformed(
+    suffix: str, use_broker_prefix: bool
+) -> None:
+    prefix = settings.EMG_CONFIG.webin.broker_prefix if use_broker_prefix else ""
+    assert validate_webin_username(f"{prefix}{suffix}") is False
+
+
+@pytest.mark.django_db
+def test_malformed_webin_username_is_not_sent_to_auth_endpoint(
+    httpx_mock: HTTPXMock,
+) -> None:
+    # authenticate_webin_user catches httpx.RequestError, so assert no HTTP
+    # request was attempted before returning None.
+    config = settings.EMG_CONFIG.webin
+    assert authenticate_webin_user("Webin-12345\n", "password") is None
+    assert (
+        authenticate_webin_user(f"{config.broker_prefix}Webin-12345\n", "password")
+        is None
+    )
+    assert httpx_mock.get_requests() == []
 
 
 @pytest.mark.django_db

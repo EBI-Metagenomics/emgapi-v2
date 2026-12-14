@@ -75,14 +75,14 @@ def validate_webin_username(username: str) -> bool:
         return False
 
     # Check if it's a standard Webin ID (e.g., "Webin-12345")
-    if re.match(r"^Webin-\d+$", username):
+    if re.fullmatch(r"Webin-[0-9]+", username):
         logger.debug(f"Webin format of {username} matches standard Webin-xxx format")
         return True
 
     # Check if it's a broker-prefixed username (e.g., "mg-Webin-12345")
     config = settings.EMG_CONFIG.webin
-    if username.startswith(config.broker_prefix) and re.match(
-        r"^" + re.escape(config.broker_prefix) + r"Webin-\d+$", username
+    if username.startswith(config.broker_prefix) and re.fullmatch(
+        re.escape(config.broker_prefix) + r"Webin-[0-9]+", username
     ):
         logger.debug(f"Webin format of {username} matches broker-prefixed format")
         return True
