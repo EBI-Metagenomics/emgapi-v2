@@ -73,9 +73,13 @@ if BASE_URL:
 
 
 if EMG_CONFIG.sentry_dsn:
+    from workflows.prefect_utils.sentry import before_send
+
     sentry_sdk.init(
         dsn=EMG_CONFIG.sentry_dsn,
         send_default_pii=True,
+        environment=EMG_CONFIG.environment,
+        before_send=before_send,
     )
 # Application definition
 

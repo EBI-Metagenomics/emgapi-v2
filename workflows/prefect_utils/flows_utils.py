@@ -1,5 +1,6 @@
 import functools
 import inspect
+from contextlib import nullcontext
 from functools import partial
 from typing import (
     Any,
@@ -15,6 +16,12 @@ from typing import (
 from django.db import connections
 from prefect.flows import Flow
 from prefect.tasks import Task
+
+from workflows.prefect_utils.sentry import (
+    flow_reporting_context,
+    register_flow_run,
+    report_flow_failure,
+)
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -41,16 +48,22 @@ def close_stale_connections() -> None:
 @overload
 def _refresh_connections_before_call(
     fn: Callable[P, R],
+    *,
+    report_to_sentry: bool = False,
 ) -> Callable[P, R]: ...
 
 
 @overload
 def _refresh_connections_before_call(
     fn: Callable[P, Coroutine[Any, Any, R]],
+    *,
+    report_to_sentry: bool = False,
 ) -> Callable[P, Coroutine[Any, Any, R]]: ...
 
 
-def _refresh_connections_before_call(fn: Callable[P, Any]) -> Callable[P, Any]:
+def _refresh_connections_before_call(
+    fn: Callable[P, Any], *, report_to_sentry: bool = False
+) -> Callable[P, Any]:
     if inspect.iscoroutinefunction(fn):
         async_fn = cast(Callable[P, Coroutine[Any, Any, Any]], fn)
 
@@ -59,8 +72,9 @@ def _refresh_connections_before_call(fn: Callable[P, Any]) -> Callable[P, Any]:
         # we expect it to behave correctly if async workflows are introduced later.
         @functools.wraps(fn)
         async def async_wrapper(*args: P.args, **kwargs: P.kwargs) -> Any:
-            close_stale_connections()
-            return await async_fn(*args, **kwargs)
+            with flow_reporting_context() if report_to_sentry else nullcontext():
+                close_stale_connections()
+                return await async_fn(*args, **kwargs)
 
         return async_wrapper
 
@@ -68,8 +82,9 @@ def _refresh_connections_before_call(fn: Callable[P, Any]) -> Callable[P, Any]:
 
     @functools.wraps(fn)
     def sync_wrapper(*args: P.args, **kwargs: P.kwargs) -> Any:
-        close_stale_connections()
-        return sync_fn(*args, **kwargs)
+        with flow_reporting_context() if report_to_sentry else nullcontext():
+            close_stale_connections()
+            return sync_fn(*args, **kwargs)
 
     return sync_wrapper
 
@@ -95,7 +110,7 @@ def django_db_flow(
 ) -> Flow[P, Any] | Callable[[Callable[P, Any]], Flow[P, Any]]:
     """
     Drop-in replacement for prefect ``@flow`` that automatically closes stale Django DB
-    connections before the flow body runs.
+    connections before the flow body runs and reports terminal failures to Sentry.
 
     Usage is identical to ``@flow`` — just change the import::
 
@@ -109,7 +124,18 @@ def django_db_flow(
     :return: Decorator that produces a Prefect Flow with connection refresh.
     """
     if _fn is not None:
-        return Flow(fn=_refresh_connections_before_call(_fn), **flow_kwargs)
+        for name, hook in (
+            ("on_running", register_flow_run),
+            ("on_failure", report_flow_failure),
+        ):
+            hooks = list(flow_kwargs.get(name) or [])
+            if hook not in hooks:
+                hooks.append(hook)
+            flow_kwargs[name] = hooks
+        return Flow(
+            fn=_refresh_connections_before_call(_fn, report_to_sentry=True),
+            **flow_kwargs,
+        )
 
     return cast(
         Callable[[Callable[P, Any]], Flow[P, Any]],
