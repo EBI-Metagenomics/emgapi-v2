@@ -220,6 +220,22 @@ deployments:
   work_pool:
     name: slurm
 
+- name: build_catalogue_lexicmap_index_deployment
+  description: Build a LexicMap index for the existing Ocean Prokaryotes v2 release.
+  entrypoint: workflows/flows/lexicmap_index.py:build_catalogue_lexicmap_index
+  parameters:
+    catalogue_slug: ocean-prokaryotes-v2-0
+    results_directory: /nfs/production/catalogs/ocean-prokaryotes/v2.0
+  work_pool:
+    name: slurm
+    job_variables:
+      env:
+        EMG_LEXICMAP__THREADS: "2"
+        EMG_LEXICMAP__CHUNKS: "2"
+        EMG_LEXICMAP__MEMORY_GB: "2"
+      cpu: 2
+      memory: 2
+
 - name: clean_old_nextflow_workdirs_deployment
   description: |-
     Scan a directory for old Nextflow work directories and delete them after human confirmation.
@@ -343,3 +359,65 @@ deployments:
         EMG_SERVICE_URLS__TRANSFER_SERVICES_URL_ROOT: http://transfer-services/pub/databases/metagenomics/mgnify_results/
       memory: 1
       time_limit: 168
+
+- name: ingest_assembly_proteins_deployment
+  description: |-
+    Find the assembly analyses whose proteins are not in the MGYP database yet, and start one chunk flow for each chunk.
+  entrypoint: workflows/flows/protein_ingestion/ingest_assembly_proteins.py:ingest_assembly_proteins
+  parameters: {}
+  concurrency_limit: 1
+  work_pool:
+    name: slurm
+    job_variables:
+      memory: 4
+      time_limit: 1
+
+- name: ingest_assembly_proteins_chunk_deployment
+  description: |-
+    Give MGYPs to the proteins of each analysis of a chunk, and stage their rows for the dataset update.
+  entrypoint: workflows/flows/protein_ingestion/ingest_assembly_proteins.py:ingest_assembly_proteins_chunk
+  parameters: {}
+  concurrency_limit: 8
+  work_pool:
+    name: slurm
+    job_variables:
+      # It reads the results on /nfs, which only the datamover nodes mount.
+      partition: datamover
+      memory: 4
+      time_limit: 1
+
+- name: ingest_analysis_proteins_deployment
+  description: |-
+    Give MGYPs to the proteins of one MGYA, or of every annotated analysis of one ERZ. Run by hand.
+  entrypoint: workflows/flows/protein_ingestion/ingest_assembly_proteins.py:ingest_analysis_proteins
+  parameters: {}
+  work_pool:
+    name: slurm
+    job_variables:
+      # It reads the results on /nfs, which only the datamover nodes mount.
+      partition: datamover
+      memory: 4
+      time_limit: 1
+
+- name: update_protein_dataset_deployment
+  description: |-
+    Publish the staged rows of the MGYP database in the protein dataset.
+  entrypoint: workflows/flows/protein_ingestion/update_protein_dataset.py:update_protein_dataset
+  parameters: {}
+  concurrency_limit: 1
+  work_pool:
+    name: slurm
+    job_variables:
+      memory: 4
+      time_limit: 1
+
+- name: check_proteins_status_deployment
+  description: |-
+    Log the state of the MGYP database and of the protein dataset, and fail if any of its checks fails.
+  entrypoint: workflows/flows/protein_ingestion/check_proteins_status.py:check_proteins_status
+  parameters: {}
+  work_pool:
+    name: slurm
+    job_variables:
+      memory: 4
+      time_limit: 1

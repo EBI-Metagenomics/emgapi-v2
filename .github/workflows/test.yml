@@ -1,7 +1,15 @@
 ---
 name: Testing
 
-on: [push, pull_request]  # yamllint disable-line rule:truthy
+on:  # yamllint disable-line rule:truthy
+  workflow_call:
+  push:
+    branches-ignore: [main]
+    tags: ['**']
+  pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -57,7 +65,6 @@ jobs:
         with:
           files: coverage/coverage.xml
           token: ${{ secrets.CODECOV_TOKEN }}
-
 
 # Debugging info:
 # This workflow file also works offline, using https://github.com/nektos/act.

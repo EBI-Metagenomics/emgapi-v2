@@ -428,7 +428,8 @@ def test_api_genome_index_files(
 
 
 @pytest.mark.django_db
-def test_api_genome_catalogues(ninja_api_client, genomes, genome_catalogues):
+@pytest.mark.parametrize("order", ["", "accession", "-accession"])
+def test_api_genome_catalogues(ninja_api_client, genomes, genome_catalogues, order):
     catalogues = call_endpoint_and_get_data(
         ninja_api_client, "/genomes/catalogues/", count=3
     )
@@ -450,9 +451,13 @@ def test_api_genome_catalogues(ninja_api_client, genomes, genome_catalogues):
     assert catalogue["catalogue_id"] in [cat.catalogue_id for cat in genome_catalogues]
 
     catalogue_genomes = call_endpoint_and_get_data(
-        ninja_api_client, f"/genomes/catalogues/{cat_id}/genomes/", count=2
+        ninja_api_client,
+        f"/genomes/catalogues/{cat_id}/genomes/?order={order}",
+        count=2,
     )
-    assert catalogue_genomes[0]["accession"] == genomes[0].accession
+    assert {genome["accession"] for genome in catalogue_genomes} == {
+        genome.accession for genome in genomes[:2]
+    }
 
 
 @pytest.mark.django_db

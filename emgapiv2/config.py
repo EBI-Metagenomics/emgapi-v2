@@ -374,7 +374,20 @@ class ServiceURLsConfig(BaseModel):
         "http://localhost:8080/pub/databases/metagenomics/mgnify_results/"
     )
     private_data_url_root: str = "http://localhost:8081/private-data/"
-    genome_search_proxy: str = "https://cobs-genome-search-01.mgnify.org/search"
+
+
+class LexicMapConfig(BaseModel):
+    binary_path: str = "/usr/local/bin/lexicmap"
+    build_root: str = "/nfs/production/lexicmap-builds"
+    publish_root: str = "/publicnfs/services/lexicmap"
+    index_root: str = "/app/data/services/lexicmap"
+    threads: int = 8
+    chunks: int = 4
+    batch_size: int = 1000
+    memory_gb: int = 32
+    publish_memory_gb: int = 4
+    search_threads: int = 4
+    search_timeout: int = 120
 
 
 class SourmashConfig(BaseModel):
@@ -439,12 +452,6 @@ class GenomeConfig(BaseModel):
     ftp_genomes_root: str = "/path/to/ftp-genomes"
 
     genome_search_project_dir: str = "/path/to/genome-search-project"
-    genome_search_singularity_image: str = "/path/to/genome-search.sif"
-    cobs_search_host: str = "user@cobs-genome-search.example.org"
-    cobs_search_ssh_key: str = "cobs-genome-search-ssh.pem"
-    cobs_remote_index_dir: str = "/mnt/data/cobs"
-    cobs_remote_config_path: str = "cobs/cobs.yaml"
-    cobs_remote_service: str = "cobs"
 
     sourmash_public_signatures_dir: str = "/path/to/sourmash-signatures"
 
@@ -475,6 +482,16 @@ class RequestTrackerConfig(BaseModel):
     token: str = Field(None)
 
 
+class ProteinsConfig(BaseModel):
+    dataset_dir: str = "/path/to/protein-dataset"
+    # The dataset update's scratch, and where DuckDB spills while it sorts the rows it publishes.
+    tmp_dir: str = "/path/to/protein-dataset-tmp"
+    # DuckDB goes over its memory limit while it sorts, so this is about half of the job memory.
+    duckdb_memory_limit: str = "32GB"
+    # Analyses in one chunk flow run of the protein ingestion. A first estimate.
+    ingestion_chunk_size: int = 50
+
+
 class EMGConfig(BaseSettings):
     amplicon_pipeline: AmpliconPipelineConfig = AmpliconPipelineConfig()
     rawreads_pipeline: RawReadsPipelineConfig = RawReadsPipelineConfig()
@@ -490,6 +507,7 @@ class EMGConfig(BaseSettings):
     service_urls: ServiceURLsConfig = ServiceURLsConfig()
     sourmash: SourmashConfig = SourmashConfig()
     branchwater: BranchwaterConfig = BranchwaterConfig()
+    lexicmap: LexicMapConfig = LexicMapConfig()
     slurm: SlurmConfig = SlurmConfig()
     webin: WebinConfig = WebinConfig()
     log_masking: LogMaskingConfig = LogMaskingConfig()
@@ -500,6 +518,7 @@ class EMGConfig(BaseSettings):
     sentry_dsn: str = ""
     distribution: DataDistributionConfig = DataDistributionConfig()
     ebi_search: EBISearchConfig = EBISearchConfig()
+    proteins: ProteinsConfig = ProteinsConfig()
 
     model_config = SettingsConfigDict(
         env_prefix="emg_",
