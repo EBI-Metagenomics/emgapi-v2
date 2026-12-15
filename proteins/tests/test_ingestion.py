@@ -164,6 +164,57 @@ def test_a_listing_after_a_chunk_commits_takes_none_of_its_analyses(results):
 
 
 @pytest.mark.usefixtures("prefect_harness")
+def test_chunk_runs_are_named_by_their_first_analysis(results):
+    study = make_study("PRJ1")
+    first, second = [
+        make_analysis(
+            study, f"ERZ{n}", external_results_dir=results(f"ERZ{n}")
+        ).accession
+        for n in range(2)
+    ]
+    runs = [
+        flows.ingest_assembly_proteins_chunk(chunk, return_state=True)
+        for chunk in ([first, second], [first])
+    ]
+    with get_client(sync_client=True) as client:
+        names = [
+            client.read_flow_run(run.state_details.flow_run_id).name for run in runs
+        ]
+    assert names == [
+        f"Ingest the proteins of {first} and 1 more",
+        f"Ingest the proteins of {first}",
+    ]
+
+
+def test_an_ingestion_logs_each_step_and_each_chunk_of_new_proteins(
+    results, caplog, monkeypatch
+):
+    monkeypatch.setattr("proteins.models.ALLOCATE_CHUNK", 10)
+    analysis = make_analysis(
+        make_study("PRJ1"), "ERZ1", external_results_dir=results("ERZ1")
+    )
+    with caplog.at_level("INFO"):
+        proteins = assembly_analyses.ingest_analysis(analysis.accession).proteins
+
+    messages = [r.getMessage() for r in caplog.records if r.name.startswith("proteins")]
+    chunks = len(range(0, proteins, 10))
+    assert [m.split()[0] for m in messages] == [
+        "Read",
+        "Looked",
+        *["Inserting"] * chunks,
+        "Staging",
+        "Ingested",
+    ]
+    assert (
+        messages[1]
+        == f"Looked up {proteins} proteins: 0 have MGYPs, {proteins} are new"
+    )
+    assert (
+        messages[2] == f"Inserting chunk 1 of {chunks}: 10 of {proteins} new proteins"
+    )
+
+
+@pytest.mark.usefixtures("prefect_harness")
 def test_by_hand_one_mgya_or_every_analysis_of_one_erz_of_versions_with_rules(results):
     study = make_study("PRJ1")
     legacy = make_analysis(study, "ERZ1", version="V5")

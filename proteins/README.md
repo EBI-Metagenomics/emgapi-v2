@@ -36,6 +36,7 @@ The source is the pipeline that called the genes. Today it is always `assembly_a
 | `EMG_PROTEINS__TMP_DIR` | The dataset update's scratch, and where DuckDB spills while it sorts the rows it publishes, on `/hps/nobackup`. It must exist, and the jobs of the `slurm` work pool must be able to create and delete files in it. |
 | `EMG_PROTEINS__DUCKDB_MEMORY_LIMIT` | The memory limit of DuckDB when it sorts, `32GB`. DuckDB goes over it, so keep it about half of the job memory. |
 | `EMG_PROTEINS__INGESTION_CHUNK_SIZE` | Analyses in one chunk flow run, `50`. |
+| `PREFECT_LOGGING_EXTRA_LOGGERS` | `proteins`, Prefect's own setting: the proteins app's log lines then go to the flow runs too, not only to the console. |
 
 The Prefect variable `protein_ingestion_enabled` switches the protein ingestion on. It is off unless its value is `true`, the JSON value, and off when the variable does not exist: `run_assembly_batch` then starts no listing, and the listing does nothing, even when run by hand. Both read it when they check, so a batch that is already running sees a change. `ingest_analysis_proteins` ignores it. Set it in the Prefect UI's Variables page. `prefect variable set` reads the variable by name first, so while it does not exist the command waits on the client's retries of a 404: run it with `PREFECT_CLIENT_RETRY_EXTRA_CODES=0`.
 
@@ -51,7 +52,7 @@ The Prefect variable `protein_ingestion_enabled` switches the protein ingestion 
 1. As `proteindb_owner`: `psql "<owner URI>" -v ON_ERROR_STOP=1 --single-transaction -f proteins/sql/mgyp_schema.sql`.
 2. As a role that can alter the roles: `mgyp_roles.sql`, in the same way. Until it is applied, add `?options=-c%20search_path%3Dproteindb` to the database URL.
 3. In production, once the migration has written the protein dataset's first publication, as `proteindb_owner`: `python manage.py build_mgyp_database --dsn "host=H dbname=D user=proteindb_owner options='-c search_path=proteindb'"`. The DSN names the schema, since `proteindb_owner` has no `search_path` of its own. It fills the MGYP database from the protein dataset, and refuses a schema that is not empty, so an interrupted build starts again from step 1, after `DROP SCHEMA proteindb CASCADE`. It writes about 1 TB of WAL in a few hours, which can fill the WAL archive and stop the server, so WAL archiving is off while it runs, and on again with a base backup before the protein ingestion is switched on. For the migrated protein dataset it takes about 6 h, with a peak of about 2 GB, so it runs as a SLURM job, with `--time=16:00:00 --mem=8G --cpus-per-task=8`. Its log starts with the warning `proteins.W001`, which is expected: it connects through `--dsn`, not the `mgyp` alias. A venv outside emgapi-v2's images needs `psycopg[binary]` too, which brings its own libpq.
-4. Set the settings above in the `env` of the base job template of the `slurm` work pool, and register the deployments.
+4. Set the settings above in the `env` of the base job template of the `slurm` work pool, and register the deployments. The jobs need a `HOME` too: DuckDB keeps the DuckLake extension in `~/.duckdb/extensions/<DuckDB version>/`, and downloads it there on first use. So the first dataset update after an upgrade of DuckDB downloads it again. Where the nodes cannot download it, install it once as the jobs' user: `python -c "import duckdb; duckdb.sql('INSTALL ducklake')"`.
 
 ## Flows
 
@@ -62,6 +63,8 @@ The Prefect variable `protein_ingestion_enabled` switches the protein ingestion 
 | `ingest_analysis_proteins_deployment` | By hand | Ingests one MGYA, or every annotated analysis of one ERZ, of a pipeline version with gene-caller rules. |
 | `update_protein_dataset_deployment` | 02:00 UTC | Publishes the staged rows in the protein dataset, reads the publication back, syncs its files, and backs up the catalogue to `backups/`, keeping the last 7, before it deletes the rows from staging. Holds the lake from start to end: a run that finds it held changes nothing and ends as `Skipped`. A run that fails is retried once, 30 minutes later. |
 | `check_proteins_status_deployment` | 08:00 UTC | Logs the state, and fails if any check fails. |
+
+Each chunk run is named after its first MGYA. Each analysis logs its steps: the files read, the lookup, each chunk of up to 100,000 new proteins as it starts, the staging, and the result, or that it was skipped. These lines and the dataset update's warnings come from the proteins app, so they reach the flow runs only with `PREFECT_LOGGING_EXTRA_LOGGERS` set. They always go to the console, that is the SLURM job's output, `slurm-<job id>.out` in the work pool's working directory.
 
 The schedules are inactive until cutover, and the protein ingestion is off until the Prefect variable `protein_ingestion_enabled` is set to `true`, after the migration.
 

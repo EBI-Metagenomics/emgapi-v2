@@ -146,6 +146,10 @@ def ingest_analysis(analysis_accession: str) -> IngestionResult:
         files.contig_map,
         gene_callers=GeneCaller.of_pipeline_version(version),
     )
+    logger.info(
+        f"Read {analysis_accession} ({erz} {version}): {len(predicted_genes.proteins)} proteins,"
+        f" {len(predicted_genes.occurrences)} genes, {len(predicted_genes.contigs)} contigs"
+    )
     ids = accession_assembly_proteins(
         erz,
         AssemblyProteins.Source.ASSEMBLY_ANALYSIS.value,
