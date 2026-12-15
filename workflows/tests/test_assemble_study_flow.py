@@ -5,7 +5,7 @@ import os
 import shutil
 from pathlib import Path
 from typing import List, Optional, Union
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pandas as pd
 import pytest
@@ -130,6 +130,40 @@ def test_study_has_existing_tpa_continues_when_study_is_unavailable(
     assert "Could not check ENA for existing assemblies of ERP1" in (
         mock_create_markdown_artifact.call_args.kwargs["markdown"]
     )
+
+
+@pytest.mark.httpx_mock(should_mock=should_not_mock_httpx_requests_to_prefect_server)
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "mock_suspend_flow_run", ["workflows.flows.assemble_study"], indirect=True
+)
+@patch("workflows.flows.assemble_study.get_study_readruns_from_ena", return_value=[])
+@patch("workflows.flows.assemble_study.study_has_existing_tpa", return_value=["PRJEB2"])
+def test_existing_tpa_input_does_not_collide_with_assemble_study_input(
+    mock_study_has_existing_tpa,
+    mock_get_study_readruns_from_ena,
+    prefect_harness,
+    mock_suspend_flow_run,
+    raw_reads_mgnify_study,
+):
+    """
+    Proceeding past the existing-TPA suspend must not reuse its input key for the
+    next suspend; Prefect would otherwise return {"proceed": True} as AssembleStudyInput.
+    """
+
+    class StopAtAssembleStudyInput(Exception):
+        pass
+
+    mock_suspend_flow_run.side_effect = [
+        Mock(proceed=True),
+        StopAtAssembleStudyInput(),
+    ]
+
+    with pytest.raises(StopAtAssembleStudyInput):
+        assemble_study(raw_reads_mgnify_study.ena_study.accession, upload=False)
+
+    tpa_suspend, assemble_study_suspend = mock_suspend_flow_run.call_args_list
+    assert tpa_suspend.kwargs["key"] != assemble_study_suspend.kwargs["key"]
 
 
 def simulate_copy_results(
