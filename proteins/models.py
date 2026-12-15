@@ -24,6 +24,9 @@ class MGnifyProteinsBase(models.Model):
 
 # Hashes in one lookup query. Each query reads one partition, so this only bounds the query's size.
 LOOKUP_CHUNK = 5000
+# New proteins in one INSERT. Each INSERT must end within the 1 h statement_timeout of mgyp_roles.sql:
+# at 5-9 ms a protein when its index page comes from disk, 100,000 take at most about 15 minutes.
+ALLOCATE_CHUNK = 100_000
 
 
 def mgyp(id: int) -> str:
@@ -72,36 +75,45 @@ class ProteinQuerySet(models.QuerySet):
         The ORM cannot tell them from the proteins that another job added since the lookup,
         and a protein staged twice goes into the protein dataset twice.
         Run it in a transaction: the temporary table is dropped at the commit.
+        The proteins are inserted ALLOCATE_CHUNK at a time, and stay locked until the commit.
 
         :param proteins: (hash, sequence) of the proteins that the lookup did not find.
         :param assembly_proteins_id: The record that introduces them.
         :return: The id of each of the proteins, including those another job added since the lookup.
         """
+        # In hash order, within and across the INSERTs, so that jobs with overlapping new proteins
+        # lock them in the same order.
+        proteins = sorted(proteins)
+        ids = {}
         with connections[self.db].cursor() as cursor:
             cursor.execute(
                 "CREATE TEMP TABLE new_protein (sequence text, hash bytea PRIMARY KEY) ON COMMIT DROP"
             )
-            with cursor.copy(
-                "COPY new_protein (hash, sequence) FROM STDIN (FORMAT binary)"
-            ) as copy:
-                copy.set_types(["bytea", "text"])
-                for row in proteins:
-                    copy.write_row(row)
-            # In hash order, so that jobs with overlapping new proteins lock them in the same order.
-            cursor.execute(
-                """
-                WITH ins AS (
-                    INSERT INTO protein (hash, id)
-                    SELECT hash, nextval('protein_id_seq') FROM new_protein ORDER BY hash
-                    ON CONFLICT (hash) DO NOTHING
-                    RETURNING hash, id
+            for start in range(0, len(proteins), ALLOCATE_CHUNK):
+                chunk = proteins[start : start + ALLOCATE_CHUNK]
+                with cursor.copy(
+                    "COPY new_protein (hash, sequence) FROM STDIN (FORMAT binary)"
+                ) as copy:
+                    copy.set_types(["bytea", "text"])
+                    for row in chunk:
+                        copy.write_row(row)
+                cursor.execute(
+                    """
+                    WITH ins AS (
+                        INSERT INTO protein (hash, id)
+                        SELECT hash, nextval('protein_id_seq') FROM new_protein ORDER BY hash
+                        ON CONFLICT (hash) DO NOTHING
+                        RETURNING hash, id
+                    )
+                    INSERT INTO staged_protein (id, hash, sequence, assembly_proteins_id)
+                    SELECT ins.id, ins.hash, n.sequence, %s FROM ins JOIN new_protein n USING (hash)
+                    """,
+                    [assembly_proteins_id],
                 )
-                INSERT INTO staged_protein (id, hash, sequence, assembly_proteins_id)
-                SELECT ins.id, ins.hash, n.sequence, %s FROM ins JOIN new_protein n USING (hash)
-                """,
-                [assembly_proteins_id],
-            )
-        return self.ids_of_hashes(hash for hash, _ in proteins)
+                # While the chunk's index pages are likely still cached.
+                ids |= self.ids_of_hashes(hash for hash, _ in chunk)
+                cursor.execute("TRUNCATE new_protein")
+        return ids
 
 
 class Protein(MGnifyProteinsBase):
