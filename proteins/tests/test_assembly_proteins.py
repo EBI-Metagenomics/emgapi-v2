@@ -1,10 +1,12 @@
 import logging
+import math
 import re
 import time
 
 import psycopg
 import pytest
 from django.db import connections
+from django.test.utils import CaptureQueriesContext
 
 from proteins.accessioning.assembly_proteins import (
     AnalysisAlreadyRecorded,
@@ -119,6 +121,20 @@ def test_new_assembly_is_staged_exactly(erz101, assembly):
             for o in input.occurrences
         )
     )
+
+
+def test_new_proteins_are_inserted_in_chunks_in_hash_order(erz101, monkeypatch):
+    monkeypatch.setattr("proteins.models.ALLOCATE_CHUNK", 10)
+    with CaptureQueriesContext(connections[MGYP]) as queries:
+        ids = accession_assembly_proteins("ERZ101", SOURCE, "6.0", erz101, "MGYA1")
+
+    inserts = [q for q in queries if "INSERT INTO protein (" in q["sql"]]
+    assert len(inserts) == math.ceil(len(erz101.proteins) / 10)
+    assert set(query("SELECT id, hash, sequence FROM proteindb.staged_protein")) == {
+        (ids[hash], hash, sequence) for hash, sequence in erz101.proteins
+    }
+    # Ids follow the hash order across the INSERTs too.
+    assert [ids[hash] for hash in sorted(ids)] == sorted(ids.values())
 
 
 def test_assembly_with_only_known_proteins_adds_none(erz101):
