@@ -30,7 +30,9 @@ from workflows.flows.analysis.assembly.tasks.make_samplesheet_assembly import (
 from workflows.flows.analysis.assembly.utils.status_update_hooks import (
     update_batch_status_counts,
 )
-from workflows.flows.proteins.ingest_assembly_proteins import protein_ingestion_enabled
+from workflows.flows.protein_ingestion.ingest_assembly_proteins import (
+    protein_ingestion_enabled,
+)
 from workflows.models import (
     AssemblyAnalysisBatch,
     AssemblyAnalysisPipeline,

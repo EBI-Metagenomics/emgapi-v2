@@ -30,7 +30,7 @@ from proteins.tests.conftest import (
     query,
     read_published,
 )
-from workflows.flows.proteins import update_protein_dataset as flows
+from workflows.flows.protein_ingestion import update_protein_dataset as flows
 
 pytestmark = [
     pytest.mark.django_db(databases=["default", MGYP], transaction=True),

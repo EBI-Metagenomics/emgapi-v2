@@ -19,7 +19,7 @@ from proteins.models import (
 )
 from proteins.routers import MGYP
 from proteins.tests.conftest import FIXTURES, make_analysis, make_study, query
-from workflows.flows.proteins import ingest_assembly_proteins as flows
+from workflows.flows.protein_ingestion import ingest_assembly_proteins as flows
 
 pytestmark = [
     pytest.mark.django_db(databases=["default", MGYP], transaction=True),

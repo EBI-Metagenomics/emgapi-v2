@@ -8,7 +8,7 @@ from proteins.models import GeneCaller
 from proteins.routers import MGYP
 from proteins.status import status
 from proteins.tests.conftest import make_analysis, make_study, query, write_v1_analyses
-from workflows.flows.proteins import check_proteins_status as flow
+from workflows.flows.protein_ingestion import check_proteins_status as flow
 
 pytestmark = [
     pytest.mark.django_db(databases=["default", MGYP], transaction=True),
