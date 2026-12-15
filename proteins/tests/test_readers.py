@@ -122,11 +122,19 @@ def test_source_is_split_at_the_last_v(tmp_path):
     assert (gene.caller_name, gene.caller_version) == ("My_vcaller", "2.1_beta")
 
 
+# As written by mgnify-pipelines-toolkit when the pipeline gives no versions.
+@pytest.mark.parametrize(
+    "source, version", [("Pyrodigal", "3.6.3"), ("FragGeneScanRS", "1.1.0")]
+)
+def test_unversioned_v6_source_gets_the_v6_version(tmp_path, source, version):
+    (gene,) = read_gff(write(tmp_path, gff_line(source=source)))
+    assert (gene.caller_name, gene.caller_version) == (source, version)
+
+
 @pytest.mark.parametrize(
     "line, error",
     [
-        # As written by mgnify-pipelines-toolkit when the pipeline gives no versions.
-        (gff_line(source="Pyrodigal"), "'Pyrodigal' has no gene caller version"),
+        (gff_line(source="Prodigal"), "'Prodigal' has no gene caller version"),
         (gff_line(source="Pyrodigal_v"), "has no gene caller version"),
         (gff_line(source="_v3.6.3"), "has no gene caller version"),
         (gff_line(strand="."), "strand '.' is neither"),

@@ -4,6 +4,9 @@ import gzip
 from typing import IO, Iterator, NamedTuple
 
 STRANDS = {"+": 1, "-": -1}
+# Older V6 merges write the source without a version, as mgnify-pipelines-toolkit does when the pipeline gives it
+# none. Every V6 release ran these versions.
+V6_CALLER_VERSIONS = {"Pyrodigal": "3.6.3", "FragGeneScanRS": "1.1.0"}
 
 
 class FastaRecord(NamedTuple):
@@ -88,9 +91,12 @@ def _gene(columns: list[str]) -> Gene | None:
     if feature != "CDS":
         return None
     # The merge writes the source as "{name}_v{version}", e.g. "Pyrodigal_v3.6.3".
-    name, _, version = source.rpartition("_v")
-    if not name or not version:
-        raise ValueError(f"source {source!r} has no gene caller version")
+    if source in V6_CALLER_VERSIONS:
+        name, version = source, V6_CALLER_VERSIONS[source]
+    else:
+        name, _, version = source.rpartition("_v")
+        if not name or not version:
+            raise ValueError(f"source {source!r} has no gene caller version")
     if strand not in STRANDS:
         raise ValueError(f"strand {strand!r} is neither '+' nor '-'")
     ids = [a[3:] for a in attributes.split(";") if a.startswith("ID=")]
