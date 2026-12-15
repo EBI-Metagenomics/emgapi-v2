@@ -55,6 +55,9 @@ def accession_assembly_proteins(
     pipeline_version = major_minor(pipeline_version)
     hashes = [hash for hash, _ in predicted_genes.proteins]
     ids = lookup(hashes, threads)
+    logger.info(
+        f"Looked up {len(hashes)} proteins: {len(ids)} have MGYPs, {len(hashes) - len(ids)} are new"
+    )
     assembly_id = register_assembly(assembly)
     callers = register_gene_callers(
         sorted({(o.caller_name, o.caller_version) for o in predicted_genes.occurrences})
@@ -206,6 +209,9 @@ def stage(
                 if hash not in found
             ],
             record.id,
+        )
+        logger.info(
+            f"Staging {len(input.contigs)} contigs and {len(input.occurrences)} genes"
         )
         contig_ids = stage_contigs(record.id, input)
         stage_occurrences(record.id, input, found | staged, contig_ids, callers)

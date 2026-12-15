@@ -631,4 +631,7 @@ def test_assembly_runs_labels(raw_read_run):
     other_run: Run = Run.objects.exclude(pk=run.pk).first()
     assembly.runs.add(other_run)
     assembly.refresh_from_db()
-    assert assembly.runs_label == f"{run.first_accession},{other_run.first_accession}"
+    # runs.all() has no order.
+    assert sorted(assembly.runs_label.split(",")) == sorted(
+        [run.first_accession, other_run.first_accession]
+    )

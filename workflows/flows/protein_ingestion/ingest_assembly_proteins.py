@@ -1,5 +1,6 @@
 from prefect import get_client, get_run_logger
 from prefect.deployments import run_deployment
+from prefect.runtime import flow_run
 
 from activate_django_first import EMG_CONFIG
 
@@ -67,7 +68,14 @@ def ingest_assembly_proteins(study_accession: str | None = None) -> int:
     return len(chunks)
 
 
-@flow(flow_run_name="Ingest a chunk of assembly proteins")
+def chunk_run_name() -> str:
+    first, *others = flow_run.parameters["analysis_accessions"]
+    return f"Ingest the proteins of {first}" + (
+        f" and {len(others)} more" if others else ""
+    )
+
+
+@flow(flow_run_name=chunk_run_name)
 def ingest_assembly_proteins_chunk(
     analysis_accessions: list[str],
 ) -> list[IngestionResult]:

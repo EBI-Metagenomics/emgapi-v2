@@ -1,5 +1,6 @@
 """Models of the MGYP database. sql/mgyp_schema.sql creates the tables, not Django migrations."""
 
+import logging
 from collections import defaultdict
 from typing import Iterable
 from uuid import uuid4
@@ -8,6 +9,8 @@ from django.db import connections, models
 from django.db.models.functions import Now
 
 from analyses.models import V6_GENE_CALLERS, GeneCallers
+
+logger = logging.getLogger(__name__)
 
 
 class UnsupportedPipelineVersion(Exception):
@@ -89,8 +92,12 @@ class ProteinQuerySet(models.QuerySet):
             cursor.execute(
                 "CREATE TEMP TABLE new_protein (sequence text, hash bytea PRIMARY KEY) ON COMMIT DROP"
             )
-            for start in range(0, len(proteins), ALLOCATE_CHUNK):
+            starts = range(0, len(proteins), ALLOCATE_CHUNK)
+            for n, start in enumerate(starts, 1):
                 chunk = proteins[start : start + ALLOCATE_CHUNK]
+                logger.info(
+                    f"Inserting chunk {n} of {len(starts)}: {len(chunk)} of {len(proteins)} new proteins"
+                )
                 with cursor.copy(
                     "COPY new_protein (hash, sequence) FROM STDIN (FORMAT binary)"
                 ) as copy:
