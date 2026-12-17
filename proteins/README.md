@@ -59,14 +59,12 @@ The Prefect variable `protein_ingestion_enabled` switches the protein ingestion 
 | Deployment | Start | Does |
 |---|---|---|
 | `ingest_assembly_proteins_deployment` | `run_assembly_batch`, once it has synced the batch's results, or by hand. Only while the Prefect variable `protein_ingestion_enabled` is `true` | Lists the pending analyses (state `ANALYSIS_ANNOTATIONS_IMPORTED`, a pipeline version with gene-caller rules, no assembly proteins record yet, the lowest id of each ERZ and version), and starts one chunk flow for each chunk of one study. Does not wait. |
-| `ingest_assembly_proteins_chunk_deployment` | Started by the flow above | Ingests each analysis of the chunk. A failed analysis does not stop the others. |
+| `ingest_assembly_proteins_chunk_deployment` | Started by the flow above | Ingests each analysis of the chunk. A failed analysis does not stop the others. An analysis cancelled at the 1 h statement timeout, while it waits on another job's new proteins, is tried up to 3 more times. |
 | `ingest_analysis_proteins_deployment` | By hand | Ingests one MGYA, or every annotated analysis of one ERZ, of a pipeline version with gene-caller rules. |
 | `update_protein_dataset_deployment` | 02:00 UTC | Publishes the staged rows in the protein dataset, reads the publication back, syncs its files, and backs up the catalogue to `backups/`, keeping the last 7, before it deletes the rows from staging. Holds the lake from start to end: a run that finds it held changes nothing and ends as `Skipped`. A run that fails is retried once, 30 minutes later. |
 | `check_proteins_status_deployment` | 08:00 UTC | Logs the state, and fails if any check fails. |
 
 Each chunk run is named after its first MGYA. Each analysis logs its steps: the files read, the lookup, each chunk of up to 100,000 new proteins as it starts, the staging, and the result, or that it was skipped. These lines and the dataset update's warnings come from the proteins app, so they reach the flow runs only with `PREFECT_LOGGING_EXTRA_LOGGERS` set. They always go to the console, that is the SLURM job's output, `slurm-<job id>.out` in the work pool's working directory.
-
-The schedules are inactive until cutover, and the protein ingestion is off until the Prefect variable `protein_ingestion_enabled` is set to `true`, after the migration.
 
 `check_proteins_status` logs the state, with every dataset update started in the last day, and each failed check. Run the deployment by hand to see the state now. The checks fail when:
 
