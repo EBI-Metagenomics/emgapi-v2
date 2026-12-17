@@ -1,6 +1,8 @@
+from django.db import OperationalError
 from prefect import get_client, get_run_logger
 from prefect.deployments import run_deployment
 from prefect.runtime import flow_run
+from psycopg.errors import QueryCanceled
 
 from activate_django_first import EMG_CONFIG
 
@@ -31,7 +33,23 @@ class IngestionFailed(Exception):
     """At least one analysis of a chunk failed."""
 
 
-@task(task_run_name="Ingest the proteins of {analysis_accession}")
+def canceled_by_timeout(task, task_run, state) -> bool:
+    """Whether the task failed at the statement timeout, as when it waited on another job's new proteins, which has likely committed since."""
+    try:
+        state.result()
+    except OperationalError as e:
+        # Django's cursor raises psycopg's error as its own, with the original as the cause.
+        return isinstance(e.__cause__, QueryCanceled)
+    except Exception:
+        return False
+    return False
+
+
+@task(
+    task_run_name="Ingest the proteins of {analysis_accession}",
+    retries=1,
+    retry_condition_fn=canceled_by_timeout,
+)
 def ingest_analysis_task(analysis_accession: str) -> IngestionResult:
     return assembly_analyses.ingest_analysis(analysis_accession)
 
