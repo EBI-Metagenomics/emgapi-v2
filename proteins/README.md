@@ -66,8 +66,6 @@ The Prefect variable `protein_ingestion_enabled` switches the protein ingestion 
 
 Each chunk run is named after its first MGYA. Each analysis logs its steps: the files read, the lookup, each chunk of up to 100,000 new proteins as it starts, the staging, and the result, or that it was skipped. These lines and the dataset update's warnings come from the proteins app, so they reach the flow runs only with `PREFECT_LOGGING_EXTRA_LOGGERS` set. They always go to the console, that is the SLURM job's output, `slurm-<job id>.out` in the work pool's working directory.
 
-The schedules are inactive until cutover, and the protein ingestion is off until the Prefect variable `protein_ingestion_enabled` is set to `true`, after the migration.
-
 `check_proteins_status` logs the state, with every dataset update started in the last day, and each failed check. Run the deployment by hand to see the state now. The checks fail when:
 
 - the last dataset update finished more than 36 h ago, or there has been none;
