@@ -546,7 +546,7 @@ deployments:
   schedules:
     - cron: "0 2 * * *"
       timezone: UTC
-      active: false
+      active: true
 
 - name: check_proteins_status_deployment
   description: |-
@@ -564,5 +564,4 @@ deployments:
   schedules:
     - cron: "0 8 * * *"
       timezone: UTC
-      # Activated at cutover, with the dataset update's.
-      active: false
+      active: true

@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 from django.conf import settings
+from django.db import transaction
 from prefect import get_client
 from prefect.client.schemas.actions import VariableCreate, VariableUpdate
 
@@ -149,6 +150,35 @@ def test_chunk_ingests_the_others_then_fails_naming_the_failed_analysis(results)
         ("ERZ3", "6.0", other.accession),
     ]
     assert assembly_analyses.find_pending_analyses() == [missing]
+
+
+@pytest.mark.usefixtures("prefect_harness")
+def test_only_an_analysis_canceled_at_the_statement_timeout_is_tried_again(
+    results, monkeypatch
+):
+    study = make_study("PRJ1")
+    canceled = make_analysis(study, "ERZ1", external_results_dir=results("ERZ1"))
+    missing = make_analysis(
+        study, "ERZ2", external_results_dir=results("ERZ2").parent / "x"
+    )
+    calls = []
+    ingest_analysis = assembly_analyses.ingest_analysis
+
+    def cancel_the_first_call(accession):
+        calls.append(accession)
+        if calls == [canceled.accession]:
+            with transaction.atomic(using=MGYP):
+                query("SET LOCAL statement_timeout = '1ms'")
+                query("SELECT pg_sleep(1)")
+        return ingest_analysis(accession)
+
+    monkeypatch.setattr(assembly_analyses, "ingest_analysis", cancel_the_first_call)
+    with pytest.raises(
+        flows.IngestionFailed, match=f"1 of 2 analyses: {missing.accession}$"
+    ):
+        flows.ingest_assembly_proteins_chunk([canceled.accession, missing.accession])
+    assert calls == [canceled.accession, canceled.accession, missing.accession]
+    assert records() == [("ERZ1", "6.0", canceled.accession)]
 
 
 @pytest.mark.usefixtures("prefect_harness")
