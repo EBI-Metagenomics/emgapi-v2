@@ -47,7 +47,7 @@ def canceled_by_timeout(task, task_run, state) -> bool:
 
 @task(
     task_run_name="Ingest the proteins of {analysis_accession}",
-    retries=3,
+    retries=5,
     retry_condition_fn=canceled_by_timeout,
 )
 def ingest_analysis_task(analysis_accession: str) -> IngestionResult:
